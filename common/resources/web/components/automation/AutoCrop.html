@@ -1,0 +1,9 @@
+<div class="module-main" v-if="config">
+    <div class="description">
+        Set both corners in the game's Auto Crop settings. Include walking paths on the same level.
+        Harvests the top two blocks of three-high sugar cane and pauses when inventory is full.
+    </div>
+    <div class="module-sections">
+        <switch-checkbox v-model="config.enabled" @change="update()">Enabled</switch-checkbox>
+    </div>
+</div>

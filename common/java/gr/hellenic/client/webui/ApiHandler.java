@@ -104,6 +104,18 @@ public class ApiHandler implements HttpHandler {
             }
         });
 
+        apis.add(new SimpleConfigApi<>("auto-crop", AutoCropConfig.class) {
+            @Override
+            protected AutoCropConfig getConfig() {
+                return ConfigStore.instance.getConfig().autoCropConfig;
+            }
+
+            @Override
+            protected void setConfig(AutoCropConfig config) {
+                ConfigStore.instance.getConfig().autoCropConfig = config;
+            }
+        });
+
         apis.add(new SimpleConfigApi<>("auto-fish", AutoFishConfig.class) {
             @Override
             protected AutoFishConfig getConfig() {

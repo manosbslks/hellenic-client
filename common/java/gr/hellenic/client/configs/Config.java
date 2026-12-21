@@ -1,8 +1,11 @@
 package gr.hellenic.client.configs;
 
 public class Config {
+    public HudConfig hudConfig = new HudConfig();
+    public java.util.List<String> menuFavorites = new java.util.ArrayList<>();
     public FullBrightConfig fullBrightConfig = new FullBrightConfig();
     public AutoFishConfig autoFishConfig = new AutoFishConfig();
+    public AutoCropConfig autoCropConfig = new AutoCropConfig();
     public ArmorOverlayConfig armorOverlayConfig = new ArmorOverlayConfig();
     public BlocksConfig blocks = new BlocksConfig();
     public EntitiesConfig entities = new EntitiesConfig();

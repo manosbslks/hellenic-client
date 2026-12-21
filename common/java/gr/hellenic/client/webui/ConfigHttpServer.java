@@ -41,6 +41,7 @@ public class ConfigHttpServer {
     }
 
     public synchronized void start() {
+        if (!Boolean.getBoolean("hellenicclient.legacyWeb")) return;
         int port = 0;
         for (int i = 0; i < 100; i++) {
             if (isAvailable(basePort + i)) {
@@ -55,7 +56,7 @@ public class ConfigHttpServer {
         }
 
         try {
-            server = HttpServer.create(new InetSocketAddress(port), 0);
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
             currentPort = port;
         }
         catch (IOException e) {

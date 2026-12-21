@@ -57,6 +57,7 @@ public class Modules {
         register(FlyHack.instance);
         register(FreeCam.instance);
         register(AutoFish.instance);
+        register(AutoCrop.instance);
         register(ChunkOverlayController.instance);
         register(StatusOverlay.instance);
         register(AutoCriticals.instance);

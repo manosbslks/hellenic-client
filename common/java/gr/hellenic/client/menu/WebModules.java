@@ -16,6 +16,7 @@ public final class WebModules {
             new Def("automation", "Auto Disconnect", "AutoDisconnect", "auto-disconnect", "", "", false),
             new Def("automation", "Auto Bucket", "AutoBucket", "auto-bucket", "auto-bucket", "", false),
             new Def("automation", "Auto Fish", "AutoFish", "auto-fish", "auto-fish", "", false),
+            new Def("automation", "Auto Crop", "AutoCrop", "auto-crop", "auto-crop", "", false),
             new Def("automation", "Auto Totem", "AutoTotem", "auto-totem", "auto-totem", "", false),
             new Def("automation", "Auto Drop", "AutoDrop", "auto-drop", "auto-drop", "", false),
             new Def("automation", "Container Buttons", "ContainerButtons", "container-buttons", "container-buttons", "", false),

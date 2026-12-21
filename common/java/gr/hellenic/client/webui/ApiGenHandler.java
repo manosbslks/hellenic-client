@@ -45,7 +45,7 @@ public class ApiGenHandler implements HttpHandler {
         }
     }
 
-    private List<String> generateLines() {
+    public List<String> generateLines() {
         List<String> lines = new ArrayList<>();
 
         Map<String, String> commits = ModMetadata.getCommitsSafe();

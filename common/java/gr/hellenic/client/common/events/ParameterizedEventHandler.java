@@ -1,17 +1,11 @@
 package gr.hellenic.client.common.events;
 
-import org.jetbrains.annotations.NotNull;
-
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
 public class ParameterizedEventHandler<T> {
 
-    private final List<Entry<T>> entries = new ArrayList<>();
-    private final List<Consumer<T>> handlers = new ArrayList<>();
-    private int counter;
+    private final PrioritizedHandlers<Consumer<T>> handlers = new PrioritizedHandlers<>();
 
     public void add(Consumer<T> handler) {
         add(handler, 0);
@@ -28,29 +22,14 @@ public class ParameterizedEventHandler<T> {
      *                 {@code Priority 1 -> Priority 2}
      */
     public void add(Consumer<T> handler, int priority) {
-        entries.add(new Entry<>(handler, priority, counter++));
-        Collections.sort(entries);
-
-        handlers.clear();
-        entries.stream().map(entry -> entry.handler).forEach(handlers::add);
+        handlers.add(handler, priority);
     }
 
 
     public void trigger(T parameter) {
-        for (Consumer<T> handler : handlers) {
-            handler.accept(parameter);
-        }
-    }
-
-    private record Entry<T>(Consumer<T> handler, int priority1, int priority2) implements Comparable<Entry<T>> {
-        @Override
-        public int compareTo(@NotNull Entry other) {
-            int result = Integer.compare(priority1, other.priority1);
-            if (result != 0) {
-                return result;
-            } else {
-                return Integer.compare(priority2, other.priority2);
-            }
+        List<Consumer<T>> snapshot = handlers.snapshot();
+        for (int i = 0; i < snapshot.size(); i++) {
+            snapshot.get(i).accept(parameter);
         }
     }
 }

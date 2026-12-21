@@ -21,7 +21,7 @@ public class SplashController {
     private static final Style NORMAL = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui")));
     private static final Component TITLE = label("HELLENIC", true);
     private static final Component CLIENT = label("C L I E N T", true);
-    private static final Component VERSION = label("v13", false);
+    private static final Component VERSION = label("v14", false);
     private static final Component BUILD = label("1.21.11", false);
     private static final Component LOADING = label("Loading world", true);
     private static final Component TERRAIN = label("Downloading terrain", true);

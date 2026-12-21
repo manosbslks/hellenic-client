@@ -8,11 +8,11 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import gr.hellenic.client.configs.ConfigStore;
 import gr.hellenic.client.configs.HellenicCapeConfig;
+import gr.hellenic.client.controllers.HudController;
 import gr.hellenic.client.mixins.common.accessors.GuiGraphicsAccessor;
 import gr.hellenic.client.modules.visuals.HellenicCape;
 import gr.hellenic.client.webui.ApiBase;
 import gr.hellenic.client.webui.ApiHandler;
-import gr.hellenic.client.webui.ConfigHttpServer;
 import gr.hellenic.client.webui.ModulesStatusApi;
 import gr.hellenic.client.webui.SimpleConfigApi;
 import net.minecraft.client.gui.GuiGraphics;
@@ -80,17 +80,17 @@ public class HellenicMenuScreen extends Screen {
     private static final Identifier GLYPHS = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/graphite.png");
     private static final Identifier BOX = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/shulker_preview.png");
 
-    private static final Style STYLE = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui")));
-    private static final Style STYLE_BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui_bold")));
+    static final Style STYLE = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui")));
+    static final Style STYLE_BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui_bold")));
     private static final Identifier LOGO = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/logo.png");
     private static final Map<String, Identifier> ICONS = new HashMap<>();
 
     private static final int SIDEBAR_W = 58, TOP_H = 43, LIST_W = 360, LIST_TOP = 32, STEP = 39;
     private static final int NAV_STEP = 26, NAV_TOP = 7;
     private static final String[] NAV = {"All modules", "Automation", "ESP", "Hacks", "Visuals", "Scripting",
-            "Utility", "Active modules", "Web panel", "Screenshots", "Capes", "Credits", "Close"};
+            "Utility", "Active modules", "Favorites", "Screenshots", "Capes", "Credits", "Close"};
     private static final String[] NAV_ICONS = {"all", "automation", "esp", "hacks", "visuals", "scripting",
-            null, null, "web", null, "cape", "info", "close"};
+            null, null, null, null, "cape", "info", "close"};
 
     // remembered between openings
     private static String lastSearch = "";
@@ -199,7 +199,7 @@ public class HellenicMenuScreen extends Screen {
     private int navHover;
     private int detailX, detailW;
     private float detailScroll, detailTarget, detailMax;
-    private int previewY = -1, webY;
+    private int previewY = -1;
     private int previewPercent = 100;
     private String previewLabel = "100 %";
     private boolean draggingPreview;
@@ -225,7 +225,6 @@ public class HellenicMenuScreen extends Screen {
     private SimpleConfigApi<?> api;
     private JsonObject json;
     private final List<Row> rows = new ArrayList<>();
-    private String pageMessage;
     private List<FormattedCharSequence> descLines = List.of();
     private int rowsTop;
 
@@ -826,7 +825,7 @@ public class HellenicMenuScreen extends Screen {
             }
             int tint = i == selected ? ACCENT : (navHover == i ? TEXT : TEXT_SOFT);
             if (NAV_ICONS[i] == null) {
-                glyph(i == 6 ? 13 : i == 7 ? 10 : 11, px + 22, y + 5, 14, tint);
+                glyph(i == 6 ? 13 : i == 7 ? 10 : i == 8 ? 17 : 11, px + 22, y + 5, 14, tint);
             } else {
                 icon(g, NAV_ICONS[i], px + 22, y + 5, 14, tint);
             }
@@ -836,7 +835,7 @@ public class HellenicMenuScreen extends Screen {
     private void renderTopBar(GuiGraphics g, int mx, int my) {
         logo(g, px + 13, py + 7, 28);
         drawSeq(g, seq("HELLENIC", true), px + 49, py + 12, TEXT, 1.52f);
-        drawSeq(g, seq("v13", false), px + 133, py + 15, TEXT_DIM, 1.15f);
+        drawSeq(g, seq("v14", false), px + 133, py + 15, TEXT_DIM, 1.15f);
         fill(g, px + 177, py + 9, px + 178, py + 34, EDGE);
         if (view != View.HOME) {
             s(g, "<  Back to modules", px + 201, py + 16,
@@ -1004,7 +1003,10 @@ public class HellenicMenuScreen extends Screen {
             drawSeq(g, descLines.get(i), x + 40, y + 36 + i * 13, TEXT_DIM, 1f);
         }
         rule(x, y + rowsTop, detailW);
-        if (pageMessage != null) s(g, fit(pageMessage, detailW), x, y + rowsTop + 12, TEXT_DIM);
+        boolean over = in(mx, my, x, y + rowsTop + 4, detailW, 26);
+        glyph(13, x, y + rowsTop + 11, 12, over ? TEXT : ACCENT);
+        s(g, "All settings  >", x + 19, y + rowsTop + 11, over ? TEXT : ACCENT);
+        rule(x, y + rowsTop + 34, detailW);
         if (previewY >= 0) drawSample(g, x, y + previewY);
 
         for (int i = 0; i < rows.size(); i++) {
@@ -1045,14 +1047,11 @@ public class HellenicMenuScreen extends Screen {
                 }
                 default -> {
                     s(g, fit(row.label, detailW - 85), x, ry + 12, TEXT_SOFT);
-                    s(g, "Web panel", x + detailW - 65, ry + 12, TEXT_FAINT);
+                    s(g, "Edit  >", x + detailW - 45, ry + 12, ACCENT);
                 }
             }
             rule(x, ry + 36, detailW);
         }
-        boolean over = in(mx, my, x, y + webY, detailW, 24);
-        glyph(20, x, y + webY + 6, 12, over ? ACCENT : TEXT_DIM);
-        s(g, "Open in web panel", x + 18, y + webY + 6, over ? ACCENT : TEXT_DIM);
     }
 
     private int tileSize() {
@@ -1112,17 +1111,12 @@ public class HellenicMenuScreen extends Screen {
         detailScroll = detailTarget = detailMax = 0;
         previewY = -1;
         rows.clear();
-        pageMessage = null;
         api = null;
         json = null;
         if (def == null) return;
         lastSelection = def.component();
         api = configs.get(def.component());
-        if (api == null) {
-            pageMessage = "Open the web panel to continue.";
-        } else {
-            loadJson();
-        }
+        if (api != null) loadJson();
         layoutModule();
     }
 
@@ -1133,11 +1127,9 @@ public class HellenicMenuScreen extends Screen {
                 json = e.getAsJsonObject();
             } else {
                 json = null;
-                pageMessage = "Settings are available in the web panel.";
             }
         } catch (Throwable t) {
             json = null;
-            pageMessage = "Settings are available in the web panel.";
         }
     }
 
@@ -1149,16 +1141,14 @@ public class HellenicMenuScreen extends Screen {
         if (shulker) description = summary(current);
         descLines = description.isEmpty() ? List.of() : font.split(Component.literal(description).withStyle(STYLE), detailW - 40);
         rowsTop = 49 + Math.max(1, descLines.size()) * 13;
-        int bottom = json == null ? rowsTop : buildRows(m, rowsTop);
+        int bottom = json == null ? rowsTop + 36 : buildRows(m, rowsTop + 36);
         previewY = -1;
         if (shulker && !rows.isEmpty() && "enabled".equals(rows.getFirst().key)) {
-            previewY = rowsTop + 36;
+            previewY = rowsTop + 72;
             for (int i = 1; i < rows.size(); i++) rows.get(i).y += 198;
             bottom += 198;
         }
-        if (rows.isEmpty() && pageMessage == null) pageMessage = "Settings are available in the web panel.";
-        webY = bottom + (pageMessage == null ? (previewY >= 0 ? 14 : 8) : 35);
-        detailMax = Math.max(0, webY + 30 - vh);
+        detailMax = Math.max(0, bottom + 12 - vh);
         detailScroll = Math.min(detailScroll, detailMax);
         detailTarget = Math.min(detailTarget, detailMax);
     }
@@ -1228,6 +1218,7 @@ public class HellenicMenuScreen extends Screen {
     private void collectLeaves(JsonObject o, String prefix, int depth, Map<String, Leaf> out, List<String> notes) {
         for (Map.Entry<String, JsonElement> e : o.entrySet()) {
             String key = e.getKey();
+            if (key.equals("port") || key.equals("advancedScripting") || key.equals("code")) continue;
             JsonElement v = e.getValue();
             String path = prefix + key;
             if (v.isJsonPrimitive() || v.isJsonNull()) {
@@ -1298,15 +1289,11 @@ public class HellenicMenuScreen extends Screen {
         JsonElement old = r.owner.get(r.key);
         try {
             if (old != null && old.isJsonPrimitive() && old.getAsJsonPrimitive().isNumber()) {
-                if (text.matches("-?[0-9]+")) {
-                    r.owner.addProperty(r.key, Long.parseLong(text));
-                } else {
-                    r.owner.addProperty(r.key, Double.parseDouble(text.replace(',', '.')));
-                }
+                r.owner.add(r.key, GameSettings.number(text, old.getAsString().matches("-?[0-9]+")));
             } else {
                 r.owner.addProperty(r.key, text);
             }
-        } catch (NumberFormatException e) {
+        } catch (IllegalArgumentException e) {
             return;
         }
         commit();
@@ -1345,7 +1332,7 @@ public class HellenicMenuScreen extends Screen {
             } else {
                 switch (nav) {
                     case 7 -> openActive();
-                    case 8 -> openWeb("");
+                    case 8 -> minecraft.setScreen(new GameSettings(this, null, null));
                     case 9 -> openShots();
                     case 10 -> openCapes();
                     case 11 -> openCredits();
@@ -1410,7 +1397,6 @@ public class HellenicMenuScreen extends Screen {
         api = null;
         json = null;
         rows.clear();
-        pageMessage = null;
         descLines = List.of();
         search.focused = false;
         contentH = 300;
@@ -1469,7 +1455,6 @@ public class HellenicMenuScreen extends Screen {
         api = null;
         json = null;
         rows.clear();
-        pageMessage = null;
         descLines = List.of();
         search.focused = false;
         refreshStatuses();
@@ -1506,14 +1491,19 @@ public class HellenicMenuScreen extends Screen {
                 : active.size() + (active.size() == 1 ? " module is enabled." : " modules are enabled.")
                 + "  Right click a card to turn it off.", ox, oy + 72, TEXT_DIM);
 
-        // HUD on/off button
-        boolean hudOn = gr.hellenic.client.controllers.HudController.instance.isHudEnabled();
-        String label = "Toggle HUD";
-        int bw2 = tw(label) + 32 + 36, bx = ox + vw - bw2, by = oy + 36;
-        boolean hh = in(mx, my, bx, by, bw2, 24) && in(mx, my, mainX, vy, mainW, vh);
-        gradPanel(g, bx, by, bw2, 24, hudOn ? ACCENT : (hh ? EDGE_HOVER : EDGE), hudOn ? 0xFF143039 : 0xFF202437, 0xFF15171C);
-        s(g, label, bx + 12, by + 8, hudOn ? TEXT : TEXT_SOFT);
-        drawSwitch(g, bx + bw2 - 32 - 10, by + 4, hudOn ? 1f : 0f);
+        var hud = ConfigStore.instance.getConfig().hudConfig;
+        for (int i = 0; i < HUD_OPTIONS.length; i++) {
+            int x = ox + hudOptionX(i), y = oy + 31;
+            boolean hover = in(mx, my, x, y, HUD_WIDTH, 26) && in(mx, my, mainX, vy, mainW, vh);
+            boolean on = switch (i) {
+                case 0 -> hud.enabled;
+                case 1 -> hud.showFps;
+                default -> hud.showModules;
+            };
+            rpanel(g, x, y, HUD_WIDTH, 26, 3f, hover ? 0xFF30343D : 0xFF1E2128);
+            sb(g, HUD_OPTIONS[i], x + 10, y + 7, on ? TEXT : TEXT_DIM);
+            drawSwitch(g, x + HUD_WIDTH - 41, y + 5, on ? 1f : 0f);
+        }
 
         int step = CARD_H + GAP;
         int firstRow = Math.max(0, (int) ((scroll - ACTIVE_TOP) / step));
@@ -1530,12 +1520,25 @@ public class HellenicMenuScreen extends Screen {
         }
     }
 
+    private static final String[] HUD_OPTIONS = {"HUD", "FPS", "Module list"};
+    private static final int HUD_WIDTH = 116;
+
+    private int hudOptionX(int index) {
+        return vw - (HUD_OPTIONS.length - index) * (HUD_WIDTH + GAP) + GAP;
+    }
+
     private boolean clickActive(int button, double x, double y) {
-        String label = "Toggle HUD";
-        int bw2 = tw(label) + 32 + 36;
-        if (button == 0 && in(x, y, vw - bw2, 36, bw2, 24)) {
-            gr.hellenic.client.controllers.HudController.instance.toggleHud();
-            return true;
+        for (int i = 0; i < HUD_OPTIONS.length; i++) {
+            if (button == 0 && in(x, y, hudOptionX(i), 31, HUD_WIDTH, 26)) {
+                var hud = ConfigStore.instance.getConfig().hudConfig;
+                switch (i) {
+                    case 0 -> HudController.instance.toggleHud();
+                    case 1 -> hud.showFps = !hud.showFps;
+                    case 2 -> hud.showModules = !hud.showModules;
+                }
+                if (i != 0) ConfigStore.instance.requestWrite();
+                return true;
+            }
         }
         if (y < ACTIVE_TOP) {
             return false;
@@ -1576,7 +1579,6 @@ public class HellenicMenuScreen extends Screen {
         api = null;
         json = null;
         rows.clear();
-        pageMessage = null;
         descLines = List.of();
         search.focused = false;
         capeNote = null;
@@ -1704,7 +1706,6 @@ public class HellenicMenuScreen extends Screen {
         api = null;
         json = null;
         rows.clear();
-        pageMessage = null;
         descLines = List.of();
         search.focused = false;
         shotNote = null;
@@ -1904,12 +1905,8 @@ public class HellenicMenuScreen extends Screen {
     }
 
     private void activate(WebModules.Def d) {
-        if (!d.link().isEmpty()) {
-            if (d.link().startsWith("local:")) {
-                openWeb(d.link().substring(6));
-            } else {
-                Util.getPlatform().openUri(d.link().substring(9));
-            }
+        if (!d.link().isEmpty() || !configs.containsKey(d.component())) {
+            openSettings(d);
             return;
         }
         if (view != View.HOME) {
@@ -1949,9 +1946,8 @@ public class HellenicMenuScreen extends Screen {
             return false;
         }
         if (current == null || x < 0 || x >= detailW) return false;
-        if (in(x, y, 0, webY, detailW, 24)) {
-            if (!current.link().isEmpty()) activate(current);
-            else openWeb(current.path().isEmpty() ? "" : "#/" + current.path());
+        if (in(x, y, 0, rowsTop + 4, detailW, 26)) {
+            openSettings(current);
             return true;
         }
         if (previewY >= 0 && in(x, y, 80, previewY + 166, detailW - 115, 26)) {
@@ -1965,7 +1961,12 @@ public class HellenicMenuScreen extends Screen {
             if (row.kind == K_BOOL) {
                 row.owner.addProperty(row.key, !row.owner.get(row.key).getAsBoolean());
                 commit();
-            } else if (row.kind == K_VALUE) startEdit(i);
+            } else if (row.kind == K_VALUE && row.owner.get(row.key).isJsonPrimitive()
+                    && row.owner.getAsJsonPrimitive(row.key).isNumber()
+                    && !row.key.toLowerCase(java.util.Locale.ROOT).endsWith("color")
+                    && !row.key.equals("outlineMethod")) {
+                startEdit(i);
+            } else if (row.kind == K_NOTE || row.kind == K_VALUE) openSettings(current);
             return true;
         }
         return false;
@@ -1999,12 +2000,8 @@ public class HellenicMenuScreen extends Screen {
         scroll = scrollTarget = lastScroll = Math.min(restore, maxScroll());
     }
 
-    private void openWeb(String suffix) {
-        int port = ConfigHttpServer.instance.getPort();
-        if (port > 0) {
-            String path = suffix.isEmpty() || suffix.startsWith("/") ? suffix : "/" + suffix;
-            Util.getPlatform().openUri("http://localhost:" + port + (path.isEmpty() ? "/" : path));
-        }
+    private void openSettings(WebModules.Def d) {
+        minecraft.setScreen(new GameSettings(this, d, configs.get(d.component())));
     }
 
     @Override

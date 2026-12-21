@@ -43,6 +43,13 @@ module({
 });
 module({
     group: 'automation',
+    name: 'Auto Crop',
+    component: 'AutoCrop',
+    path: 'auto-crop',
+    tags: ['auto', 'crop', 'sugar', 'cane', 'farm']
+});
+module({
+    group: 'automation',
     name: 'Auto Totem',
     component: 'AutoTotem',
     path: 'auto-totem',

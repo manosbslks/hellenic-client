@@ -5,6 +5,10 @@ import net.minecraft.client.Minecraft;
 
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 public class ClientTickController {
@@ -22,18 +26,29 @@ public class ClientTickController {
         if (mc.level == null) {
             return null;
         }
+        if (timeout < 0) {
+            throw new IllegalArgumentException("Negative timeout");
+        }
+        if (mc.isSameThread()) {
+            return supplier.get();
+        }
 
-        SupplierQueueItem<T> item = new SupplierQueueItem<>(supplier);
-        queue.add(item);
-
+        FutureTask<T> task = new FutureTask<>(supplier::get);
+        queue.add(task);
         try {
-            synchronized (item) {
-                item.wait(timeout);
-            }
-            return item.getResult();
+            return timeout == 0 ? task.get() : task.get(timeout, TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
-            queue.removeIf(i -> i == item);
+            Thread.currentThread().interrupt();
             return null;
+        } catch (TimeoutException e) {
+            return null;
+        } catch (ExecutionException e) {
+            throw new java.util.concurrent.CompletionException(e.getCause());
+        } finally {
+            // Never interrupt the game thread if it has already started the read.
+            if (task.cancel(false)) {
+                queue.remove(task);
+            }
         }
     }
 
@@ -42,37 +57,9 @@ public class ClientTickController {
     }
 
     private void onClientTickEnd() {
-        while (queue.size() > 0) {
-            Runnable item = queue.poll();
+        Runnable item;
+        while ((item = queue.poll()) != null) {
             item.run();
-            synchronized (item) {
-                item.notify();
-            }
-        }
-    }
-
-    private static class SupplierQueueItem<T> implements Runnable {
-
-        private final Supplier<T> supplier;
-        private volatile boolean finished;
-        private volatile T result;
-
-        public SupplierQueueItem(Supplier<T> supplier) {
-            this.supplier = supplier;
-        }
-
-        public boolean isFinished() {
-            return finished;
-        }
-
-        public T getResult() {
-            return result;
-        }
-
-        @Override
-        public void run() {
-            result = supplier.get();
-            finished = true;
         }
     }
 }
