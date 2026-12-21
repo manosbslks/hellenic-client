@@ -17,10 +17,16 @@ public class ModulesStatusApi extends ApiBase {
 
     @Override
     public String get() {
-        Config config = ConfigStore.instance.getConfig();
-
         Map<String, Boolean> map = new HashMap<>();
-        for (Field field : Config.class.getDeclaredFields()) {
+        collect(map);
+        return gson.toJson(map);
+    }
+
+    private static final Field[] FIELDS = Config.class.getDeclaredFields();
+
+    public static void collect(Map<String, Boolean> map) {
+        Config config = ConfigStore.instance.getConfig();
+        for (Field field : FIELDS) {
             Class<?> fieldType = field.getType();
             if (ModuleStateProvider.class.isAssignableFrom(fieldType)) {
                 ModuleStateProvider moduleConfig;
@@ -44,7 +50,5 @@ public class ModulesStatusApi extends ApiBase {
                 map.put(key, moduleConfig.isEnabled());
             }
         }
-
-        return gson.toJson(map);
     }
 }

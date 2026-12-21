@@ -1,18 +1,50 @@
-<div class="module-main" v-if="config">
+<div class="module-main feature" v-if="config">
     <div class="description">
-       Uses the spear to extend your reach with weapons.
+        <div>
+            <h2>Reading the indicator</h2>
+            <p>Hold a spear in your main hand and face a player. The white square marks their hitbox. The colored square shows the spear’s extra margin. The rings show distance only. Aim and obstacles still matter.</p>
+            <div class="key"><span>In range</span><span>Minimum</span><span>Out of range</span></div>
+        </div>
+        <svg class="diagram" viewBox="0 0 360 200" role="img" aria-label="Example of a target within reach">
+            <defs>
+                <pattern id="grid" width="56" height="28" patternUnits="userSpaceOnUse">
+                    <path d="M0 0 56 28 M56 0 0 28" stroke="#334150" fill="none"/>
+                </pattern>
+                <radialGradient id="fade"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+                <mask id="floor"><ellipse cx="180" cy="121" rx="190" ry="90" fill="url(#fade)"/></mask>
+            </defs>
+            <rect width="360" height="200" fill="url(#grid)" mask="url(#floor)"/>
+            <ellipse cx="180" cy="120" rx="155" ry="64" stroke="#17e5ef" stroke-width="2" fill="#16daf1" fill-opacity=".08"/>
+            <ellipse cx="180" cy="120" rx="79" ry="32" stroke="#ffc362" stroke-width="1.7" fill="#162029"/>
+            <path d="M135 120 180 100 225 120 180 140Z" fill="none" stroke="#17e5ef" stroke-width="2"/>
+            <path d="M147 120 180 105 213 120 180 135Z" fill="none" stroke="white" stroke-width="2"/>
+            <g stroke="#111923" stroke-width="1.4" stroke-linejoin="round">
+                <path d="M163 77 197 77 197 116 180 124 163 116Z" fill="#465f88"/>
+                <path d="M180 87 197 80V116L180 124Z" fill="#303f60"/>
+                <path d="M156 105 180 115 203 105V116L180 127 156 116Z" fill="#293340"/>
+                <path d="M152 53 182 40 210 52 180 66Z" fill="#7ef6ff"/>
+                <path d="M152 53 180 66V92L152 80Z" fill="#36c8df"/>
+                <path d="M180 66 210 52V79L180 92Z" fill="#208eaa"/>
+                <path d="M151 53 165 59V92L151 86Z" fill="#4ab6c6"/>
+                <path d="M194 60 210 52V85L194 93Z" fill="#176381"/>
+                <path d="M160 24 181 15 202 24 180 34Z" fill="#ebf1fa"/>
+                <path d="M160 24 180 34V57L160 47Z" fill="#a2b3cc"/>
+                <path d="M180 34 202 24V47L180 57Z" fill="#7386a6"/>
+            </g>
+        </svg>
     </div>
     <div class="module-sections">
         <div>
-            <switch-checkbox v-model="config.enabled" @change="update()">Enabled</switch-checkbox><br>
+            <switch-checkbox v-model="config.showReachIndicator" @change="update()">Show reach indicator</switch-checkbox>
+            <p>Draw the outlines independently of automatic switching.</p>
         </div>
-        <fieldset>
-            <legend>
-                <switch-checkbox v-model="config.lungeWithoutTarget" @change="update()">Lunge Without Target</switch-checkbox>
-            </legend>
-            <div class="section-description">
-                When Enabled, allows you to use the spear to lunge without having a target. This allows bypassing the cooldown of the spear.
-            </div>
-        </fieldset>
+        <div>
+            <switch-checkbox v-model="config.enabled" @change="update()">Automatic spear switching</switch-checkbox>
+            <p>Switch to a spear in your hotbar for the attack, then return to your original slot.</p>
+        </div>
+        <div>
+            <switch-checkbox v-model="config.lungeWithoutTarget" @change="update()">Lunge without a target</switch-checkbox>
+            <p>Allow automatic switching even when there is no target.</p>
+        </div>
     </div>
 </div>

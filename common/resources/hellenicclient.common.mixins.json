@@ -71,6 +71,7 @@
     "common.MixinItemStack",
     "common.MixinKeyBindingListKeyEntry",
     "common.MixinLevelChunk",
+    "common.MixinLevelLoadingScreen",
     "common.MixinLevelRenderer",
     "common.MixinLivingEntity",
     "common.MixinLocalPlayer",

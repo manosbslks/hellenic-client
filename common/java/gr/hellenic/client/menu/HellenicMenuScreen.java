@@ -14,6 +14,7 @@ import gr.hellenic.client.webui.ApiBase;
 import gr.hellenic.client.webui.ApiHandler;
 import gr.hellenic.client.webui.ConfigHttpServer;
 import gr.hellenic.client.webui.ModulesStatusApi;
+import gr.hellenic.client.webui.SimpleConfigApi;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.CharacterEvent;
@@ -30,6 +31,8 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.util.Util;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.joml.Matrix3x2f;
 import org.lwjgl.glfw.GLFW;
 
@@ -38,7 +41,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -52,7 +54,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * In-game Hellenic Client menu: a floating neon window (sidebar with icons + card grid with switches), built on the same
+ * In-game Hellenic Client menu: a floating window (icon rail, module list and independent settings pane), built on the same
  * module list, descriptions, field labels and API objects as the web control panel.
  *
  * Rendering: the UI is laid out in a virtual space (1 unit = u real pixels) and every rectangle is snapped to whole
@@ -64,37 +66,40 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class HellenicMenuScreen extends Screen {
 
-    // ---- palette (dark purple + neon magenta) ----
-    private static final int GLOW       = 0x30C026D3;
-    private static final int PANEL      = 0xFC0A0610;
-    private static final int EDGE       = 0xFF3B1A5E;
-    private static final int EDGE_HOVER = 0xFF8A35C8;
-    private static final int MAG        = 0xFFE040F0;
-    private static final int MAG_DK     = 0xFFA21CAF;
-    private static final int GREEN      = 0xFF22C55E;
-    private static final int TEXT       = 0xFFF8F0FF;
-    private static final int TEXT_SOFT  = 0xFFDCCBF0;
-    private static final int TEXT_DIM   = 0xFF9C88B8;
-    private static final int TEXT_FAINT = 0xFF5F4D7C;
-    private static final int TRACK_OFF  = 0xFF2B2338;
+    private static final int PANEL      = 0xF5101115;
+    private static final int EDGE       = 0xFF41444E;
+    private static final int EDGE_HOVER = 0xFF787D89;
+    private static final int ACCENT     = 0xFF12E4F6;
+    private static final int ACCENT_DK  = 0xFF127684;
+    private static final int GREEN      = ACCENT;
+    private static final int TEXT       = 0xFFF9F9FB;
+    private static final int TEXT_SOFT  = 0xFFE0E1E9;
+    private static final int TEXT_DIM   = 0xFFC0C2CE;
+    private static final int TEXT_FAINT = 0xFF9398A8;
+    private static final int TRACK_OFF  = 0xFF464853;
+    private static final Identifier GLYPHS = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/graphite.png");
+    private static final Identifier BOX = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/shulker_preview.png");
 
     private static final Style STYLE = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui")));
     private static final Style STYLE_BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui_bold")));
     private static final Identifier LOGO = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/logo.png");
     private static final Map<String, Identifier> ICONS = new HashMap<>();
 
-    private static final String[] GROUP_ICONS = {"automation", "esp", "hacks", "visuals", "scripting", "utility"};
-
-    private static final int SIDEBAR_W = 126;
-    private static final int TOP_H = 40;
+    private static final int SIDEBAR_W = 58, TOP_H = 43, LIST_W = 360, LIST_TOP = 32, STEP = 39;
+    private static final int NAV_STEP = 26, NAV_TOP = 7;
+    private static final String[] NAV = {"All modules", "Automation", "ESP", "Hacks", "Visuals", "Scripting",
+            "Utility", "Active modules", "Web panel", "Screenshots", "Capes", "Credits", "Close"};
+    private static final String[] NAV_ICONS = {"all", "automation", "esp", "hacks", "visuals", "scripting",
+            null, null, "web", null, "cape", "info", "close"};
 
     // remembered between openings
     private static String lastSearch = "";
-    private static int lastCategory = 0;
+    private static int lastCategory = 4;
+    private static String lastSelection = "ShulkerTooltip";
     private static float lastScroll = 0;
     private static Map<String, Meta> metaCache;
 
-    private enum View { HOME, MODULE, CREDITS, SHOTS, ACTIVE, CAPES }
+    private enum View { HOME, CREDITS, SHOTS, ACTIVE, CAPES }
 
     // ---- capes tab ----
     private static final int CAPE_TOP = 100;
@@ -163,7 +168,6 @@ public class HellenicMenuScreen extends Screen {
     private final Map<String, Boolean> statuses = new HashMap<>();
     private final Map<String, Float> switchAnim = new HashMap<>();
     private final long openedAt = System.currentTimeMillis();
-    private int activeTotal;
 
     // ---- caches (a frame must not allocate or re-measure text) ----
     private final Map<String, FormattedCharSequence> seqN = new HashMap<>();
@@ -184,15 +188,22 @@ public class HellenicMenuScreen extends Screen {
 
     private final List<WebModules.Def> shown = new ArrayList<>();
     private int cols, cardW;
-    private static final int CARD_H = 40, GAP = 8;
-    private final int[] groupCounts = new int[WebModules.GROUPS.length];
-    private String clockText = "";
-    private long clockSecond = -1;
-    private String hello = "";
-
-    private WebModules.Def tipDef;
-    private WebModules.Def tipFor;
-    private List<FormattedCharSequence> tipLines = List.of();
+    private static final int CARD_H = 44, GAP = 7;
+    private String heading, resultLabel, enabledLabel;
+    private record Card(String name, String subtitle, int glyph) {}
+    private final Map<String, Card> cards = new HashMap<>();
+    private long previousFrame;
+    private float motion;
+    private boolean gridReady;
+    private int gridMouseX, gridMouseY, gridScroll;
+    private int navHover;
+    private int detailX, detailW;
+    private float detailScroll, detailTarget, detailMax;
+    private int previewY = -1, webY;
+    private int previewPercent = 100;
+    private String previewLabel = "100 %";
+    private boolean draggingPreview;
+    private ItemStack[] sampleItems;
 
     // ---- module page ----
     private static final int K_BOOL = 1, K_VALUE = 2, K_NOTE = 3, K_SECTION = 4;
@@ -210,7 +221,8 @@ public class HellenicMenuScreen extends Screen {
         String key;
     }
 
-    private ApiBase api;
+    private final Map<String, SimpleConfigApi<?>> configs = new HashMap<>();
+    private SimpleConfigApi<?> api;
     private JsonObject json;
     private final List<Row> rows = new ArrayList<>();
     private String pageMessage;
@@ -260,6 +272,17 @@ public class HellenicMenuScreen extends Screen {
     private static final class Layer {
         int[] q = new int[6 * 512];
         int n;
+        private int[] frozen = new int[0];
+
+        // The renderer consumes this after render() returns. Never mutate a submitted array.
+        int[] snapshot() {
+            int length = n * 6;
+            if (length != frozen.length || !Arrays.equals(q, 0, length, frozen, 0, length)) {
+                frozen = Arrays.copyOf(q, length);
+            }
+            return frozen;
+        }
+
         int minX, minY, maxX, maxY;
 
         int ops;
@@ -342,12 +365,16 @@ public class HellenicMenuScreen extends Screen {
 
     private final Layer chrome = new Layer();   // window, sidebar, top bar
     private final Layer content = new Layer();  // the scrolled page, clipped to the content area
+    private final Layer inspector = new Layer();
     private final Layer overlay = new Layer();  // scrollbar + tooltip, above everything
     private Layer cur = chrome;
 
     /** Submits the layer: its rectangles as one element, then its text and icons in the order they were drawn. */
     private void flush(GuiGraphics g, Layer l, boolean clipToContent) {
-        int sx0 = r(mainX), sy0 = r(vy), sx1 = r(mainX + mainW - 1), sy1 = r(vy + vh);
+        boolean list = l == content && view == View.HOME;
+        int sx0 = r(l == inspector ? mainX + LIST_W + 1 : mainX);
+        int sx1 = r(list ? mainX + LIST_W : mainX + mainW - 1);
+        int sy0 = r(vy + (list ? LIST_TOP : 0)), sy1 = r(vy + vh);
         if (clipToContent) {
             g.enableScissor(sx0, sy0, sx1, sy1);
         }
@@ -361,7 +388,7 @@ public class HellenicMenuScreen extends Screen {
             }
             if (bounds != null) {
                 ((GuiGraphicsAccessor) g).getGuiRenderState_CU()
-                        .submitGuiElement(new QuadBatch(Arrays.copyOf(l.q, l.n * 6), l.n, pose, scissor, bounds));
+                        .submitGuiElement(new QuadBatch(l.snapshot(), l.n, pose, scissor, bounds));
             }
         }
         for (int i = 0; i < l.ops; i++) {
@@ -494,27 +521,31 @@ public class HellenicMenuScreen extends Screen {
     private void rpanel(GuiGraphics g, int x, int y, int w, int h, float cut, int color) {
         int X = r(x), Y = r(y), W = r(x + w) - X, H = r(y + h) - Y;
         int c = Math.max(1, Math.round(cut * u));
+        // Non-overlapping horizontal bands avoid painting the whole panel three times.
+        c = Math.min(c, Math.min(W, H) / 2);
         int c2 = c / 2;
-        cur.rect(X + c, Y, X + W - c, Y + H, color, color);
+        cur.rect(X + c, Y, X + W - c, Y + c - c2, color, color);
+        cur.rect(X + c, Y + H - c + c2, X + W - c, Y + H, color, color);
         if (c2 > 0) {
-            cur.rect(X + c2, Y + c2, X + W - c2, Y + H - c2, color, color);
+            cur.rect(X + c2, Y + c - c2, X + W - c2, Y + c, color, color);
+            cur.rect(X + c2, Y + H - c, X + W - c2, Y + H - c + c2, color, color);
         }
         cur.rect(X, Y + c, X + W, Y + H - c, color, color);
     }
 
-    /** Rounded border with a vertical gradient fill (6 fills). */
+    /** Rounded border with a vertical gradient fill. */
     private void gradPanel(GuiGraphics g, int x, int y, int w, int h, int border, int top, int bottom) {
         float cut = 2.2f;
         rpanel(g, x, y, w, h, cut, border);
         int X = r(x) + bw, Y = r(y) + bw, W = r(x + w) - r(x) - 2 * bw, H = r(y + h) - r(y) - 2 * bw;
-        int c = Math.max(1, Math.round(cut * u) - bw), c2 = c / 2;
+        int c = Math.max(1, Math.round(cut * u) - bw), c2 = (c + 1) / 2;
         // inner shape in three gradient strips, each with its own slice of the gradient so it reads as one fill
         cur.rect(X + c, Y, X + W - c, Y + H, top, bottom);
         if (c2 > 0) {
             cur.rect(X + c2, Y + c2, X + c, Y + H - c2, mix(top, bottom, (float) c2 / H), mix(top, bottom, 1f - (float) c2 / H));
             cur.rect(X + W - c, Y + c2, X + W - c2, Y + H - c2, mix(top, bottom, (float) c2 / H), mix(top, bottom, 1f - (float) c2 / H));
         }
-        cur.rect(X, Y + c, X + c2 + 0, Y + H - c, mix(top, bottom, (float) c / H), mix(top, bottom, 1f - (float) c / H));
+        cur.rect(X, Y + c, X + c2, Y + H - c, mix(top, bottom, (float) c / H), mix(top, bottom, 1f - (float) c / H));
         cur.rect(X + W - c2, Y + c, X + W, Y + H - c, mix(top, bottom, (float) c / H), mix(top, bottom, 1f - (float) c / H));
     }
 
@@ -556,16 +587,16 @@ public class HellenicMenuScreen extends Screen {
 
     @Override
     protected void init() {
-        // Lay out in a virtual space where 1 unit = u real pixels (u >= 1), snapped to device pixels when drawn.
+        // Lay out in a virtual space where 1 unit = u real pixels (including compact windows), snapped to device pixels when drawn.
         gs = minecraft.getWindow().getGuiScale();
         int rw = minecraft.getWindow().getWidth(), rh = minecraft.getWindow().getHeight();
-        u = (float) Math.max(1.0, Math.min(rw / 780.0, rh / 460.0));
+        u = (float) Math.min(rw / 850.0, rh / 468.0);
         us = (float) (u / gs);
         bw = u >= 2.6f ? 2 : 1;
         int sw = Math.round(rw / u), sh = Math.round(rh / u);
 
-        pw = Math.min(sw - 16, 720);
-        ph = Math.min(sh - 16, 420);
+        pw = 740;
+        ph = 396;
         px = (sw - pw) / 2;
         py = (sh - ph) / 2;
         mainX = px + SIDEBAR_W;
@@ -574,57 +605,62 @@ public class HellenicMenuScreen extends Screen {
         vw = mainW - 14 - 20;
         vy = py + TOP_H;
         vh = ph - TOP_H - 8;
-        searchW = Math.min(160, mainW / 3);
-        searchX = mainX + mainW - searchW - 14;
-
+        detailX = mainX + LIST_W + 18;
+        detailW = mainW - LIST_W - 36;
+        searchW = 192;
+        searchX = px + pw - searchW - 12;
         fitCache.clear();
-        search.value = lastSearch;
-        hello = "Hello, " + minecraft.getUser().getName();
-        for (int i = 0; i < groupCounts.length; i++) {
-            int n = 0;
-            for (WebModules.Def d : WebModules.ALL) {
-                if (d.group().equals(WebModules.GROUPS[i][0])) {
-                    n++;
-                }
-            }
-            groupCounts[i] = n;
+        cards.clear();
+        // The web registry also contains expensive catalog queries and command handlers.
+        // Auto-selecting a row must only access settings, never those other routes.
+        configs.clear();
+        ApiHandler handler = ApiHandler.current;
+        if (handler == null) handler = new ApiHandler();
+        for (WebModules.Def def : WebModules.ALL) {
+            if (def.dangerous() || !def.link().isEmpty()) continue;
+            String route = def.api().isEmpty() ? def.path() : def.api();
+            ApiBase endpoint = handler.find(route);
+            if (!(endpoint instanceof SimpleConfigApi<?>)) endpoint = handler.find(def.path());
+            if (endpoint instanceof SimpleConfigApi<?> simple) configs.put(def.component(), simple);
         }
-
+        search.value = lastSearch;
         refreshStatuses();
-        rebuildList();
-        if (view == View.MODULE && current != null) {
-            openModule(current, true);
+        if (view == View.HOME) {
+            float restore = lastScroll;
+            rebuildList();
+            scroll = scrollTarget = lastScroll = Math.min(restore, maxScroll());
         } else if (view == View.SHOTS) {
             layoutShots();
         } else if (view == View.ACTIVE) {
             buildActive();
         } else if (view == View.CAPES) {
             layoutCapes();
-        } else {
-            scroll = scrollTarget = Math.min(lastScroll, maxScroll());
         }
     }
 
     private void refreshStatuses() {
+        gridReady = false;
         try {
-            JsonObject o = JsonParser.parseString(new ModulesStatusApi().get()).getAsJsonObject();
             statuses.clear();
-            for (Map.Entry<String, JsonElement> e : o.entrySet()) {
-                statuses.put(e.getKey(), e.getValue().getAsBoolean());
-            }
+            ModulesStatusApi.collect(statuses);
         } catch (Throwable ignored) {
         }
-        activeTotal = 0;
-        for (boolean b : statuses.values()) {
-            if (b) {
-                activeTotal++;
-            }
+        countEnabled();
+    }
+
+    private void countEnabled() {
+        int n = 0;
+        for (WebModules.Def d : shown) {
+            if (Boolean.TRUE.equals(statuses.get(d.component()))) n++;
         }
+        enabledLabel = n + " active";
     }
 
     /** Rebuilds the visible card list (category + search). */
     private void rebuildList() {
+        gridReady = false;
         shown.clear();
+        heading = category == 0 ? "All modules" : WebModules.GROUPS[category - 1][1];
         String[] words = search.value.trim().toLowerCase(Locale.ROOT).split(" +");
         String group = category == 0 ? null : WebModules.GROUPS[category - 1][0];
         for (WebModules.Def d : WebModules.ALL) {
@@ -643,13 +679,18 @@ public class HellenicMenuScreen extends Screen {
                 shown.add(d);
             }
         }
-        cols = vw >= 380 ? 2 : 1;
-        cardW = (vw - GAP * (cols - 1)) / cols;
-        int rowsN = (shown.size() + cols - 1) / cols;
-        if (view == View.HOME) {
-            contentH = rowsN * (CARD_H + GAP) + 4;
+        if (cardW != LIST_W - 18) cards.clear();
+        cardW = LIST_W - 18;
+        resultLabel = shown.size() + (shown.size() == 1 ? " module" : " modules");
+        countEnabled();
+        contentH = LIST_TOP + shown.size() * STEP;
+        scroll = scrollTarget = lastScroll = 0;
+        WebModules.Def selected = null;
+        for (WebModules.Def d : shown) {
+            if (d.component().equals(lastSelection)) selected = d;
         }
-        scroll = scrollTarget = 0;
+        if (selected == null && !shown.isEmpty()) selected = shown.getFirst();
+        openModule(selected);
     }
 
     private float maxScroll() {
@@ -665,15 +706,23 @@ public class HellenicMenuScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mx, int my, float delta) {
-        scroll += (scrollTarget - scroll) * Math.min(1f, delta * 0.5f);
+        long now = System.nanoTime();
+        float seconds = Math.min(0.1f, (now - previousFrame) * 1e-9f);
+        previousFrame = now;
+        motion = 1f - (float) Math.exp(-19f * seconds);
+        scroll += (scrollTarget - scroll) * motion;
         if (Math.abs(scrollTarget - scroll) < 0.05f) {
             scroll = scrollTarget;
         }
 
+        detailScroll += (detailTarget - detailScroll) * motion;
+        if (Math.abs(detailTarget - detailScroll) < 0.05f) detailScroll = detailTarget;
+        if (view == View.HOME) lastScroll = scrollTarget;
+
         // open animation: dim fades in, window eases up into place
         float ot = Math.min(1f, (System.currentTimeMillis() - openedAt) / 200f);
         float ease = 1f - (1f - ot) * (1f - ot) * (1f - ot);
-        g.fill(0, 0, width, height, ((int) (0xB0 * ease) << 24));
+        g.fill(0, 0, width, height, ((int) (0x85 * ease) << 24));
         mx = Math.round(mx / us);
         my = Math.round(my / us);
 
@@ -683,25 +732,38 @@ public class HellenicMenuScreen extends Screen {
         g.pose().translate(0f, (1f - ease) * 14f * u);
 
         chrome.clear();
-        content.clear();
+        // Keep the deferred draw list while the home grid is stationary.
+        boolean reuseGrid = view == View.HOME && gridReady && gridMouseX == mx
+                && gridMouseY == my && gridScroll == (int) scroll;
+        if (!reuseGrid) {
+            content.clear();
+            gridReady = false;
+        }
+        inspector.clear();
         overlay.clear();
         cur = chrome;
 
-        // window: soft neon glow + border
-        for (int i = 3; i >= 1; i--) {
-            rpanel(g, px - i * 2, py - i * 2, pw + i * 4, ph + i * 4, 5f, ((0x0A + (3 - i) * 0x08) << 24) | 0xC026D3);
-        }
-        rpanel(g, px - 1, py - 1, pw + 2, ph + 2, 4f, 0xFF7A2FBF);
-        rpanel(g, px, py, pw, ph, 4f, PANEL);
-        grad(g, mainX, py + 4, px + pw - 3, py + 80, GLOW, 0x00C026D3);
+        rpanel(g, px - 3, py, pw + 6, ph + 4, 6f, 0x43000000);
+        rpanel(g, px - 1, py - 1, pw + 2, ph + 2, 5f, 0xFF575863);
+        rpanel(g, px, py, pw, ph, 5f, PANEL);
+        rule(px, py + TOP_H, pw);
+        fill(g, mainX, vy, mainX + 1, py + ph, EDGE);
+        if (view == View.HOME) fill(g, mainX + LIST_W, vy, mainX + LIST_W + 1, py + ph, EDGE);
 
-        tipDef = null;
         renderSidebar(g, mx, my);
         renderTopBar(g, mx, my);
 
         cur = content;
         if (view == View.HOME) {
-            renderCards(g, mx, my);
+            if (!reuseGrid) {
+                gridMouseX = mx;
+                gridMouseY = my;
+                gridScroll = (int) scroll;
+                gridReady = true;
+                renderCards(g, mx, my);
+            }
+            cur = inspector;
+            renderModule(g, mx, my);
         } else if (view == View.CREDITS) {
             renderCredits(g, mx, my);
         } else if (view == View.SHOTS) {
@@ -710,361 +772,358 @@ public class HellenicMenuScreen extends Screen {
             renderActive(g, mx, my);
         } else if (view == View.CAPES) {
             renderCapes(g, mx, my);
-        } else {
-            renderModule(g, mx, my);
         }
         cur = overlay;
         renderScrollbar(g);
-        if (tipDef != null) {
-            renderTooltip(g, mx, my);
+        if (navHover >= 0) {
+            String name = NAV[navHover];
+            int y = vy + NAV_TOP + navHover * NAV_STEP + 2;
+            gradPanel(g, mainX - 2, y, tw(name) + 18, 21, EDGE_HOVER, 0xFF24262F, 0xFF1E2027);
+            s(g, name, mainX + 7, y + 5, TEXT);
         }
 
         flush(g, chrome, false);
         flush(g, content, true);
+        if (view == View.HOME) {
+            flush(g, inspector, true);
+            if (previewY >= 0) renderSampleItems(g);
+        }
         flush(g, overlay, false);
         cur = chrome;
         g.pose().popMatrix();
     }
 
-    private void renderSidebar(GuiGraphics g, int mx, int my) {
-        grad(g, px + 3, py + 4, px + SIDEBAR_W, py + ph - 4, 0xFF150A24, 0xFF0B0614);
-        fill(g, px + 1, py + 8, px + 3, py + ph - 8, 0xFF150A24);
-        fill(g, px + SIDEBAR_W, py + 6, px + SIDEBAR_W + 1, py + ph - 6, EDGE);
-
-        logo(g, px + 12, py + 12, 28);
-        sb(g, "HELLENIC", px + 46, py + 13, TEXT);
-        s(g, "Client", px + 46, py + 26, MAG);
-
-        s(g, "MODULES", px + 14, py + 52, TEXT_FAINT);
-        int iy = py + 66;
-        for (int i = 0; i <= WebModules.GROUPS.length; i++) {
-            String name = i == 0 ? "All" : WebModules.GROUPS[i - 1][1];
-            String count = Integer.toString(i == 0 ? WebModules.ALL.size() : groupCounts[i - 1]);
-            sideItem(g, mx, my, iy, name, count, i == 0 ? "all" : GROUP_ICONS[i - 1], i == category && view == View.HOME);
-            iy += 24;
-        }
-
-        iy += 6;
-        s(g, "GENERAL", px + 14, iy, TEXT_FAINT);
-        iy += 14;
-        sideItem(g, mx, my, iy, "Web panel", null, "web", false);
-        iy += 24;
-        // short label: "Active Modules" ran under its count badge
-        sideItem(g, mx, my, iy, "Active", Integer.toString(activeTotal), "all", view == View.ACTIVE);
-        iy += 24;
-        sideItem(g, mx, my, iy, "Capes", null, "cape", view == View.CAPES);
-        iy += 24;
-        sideItem(g, mx, my, iy, "Screenshots", null, "visuals", view == View.SHOTS);
-        iy += 24;
-        sideItem(g, mx, my, iy, "Credits", null, "info", view == View.CREDITS);
-        iy += 24;
-        sideItem(g, mx, my, iy, "Close", null, "close", false);
-        iy += 24;
-
-        int cy = py + ph - 48;
-        if (cy > iy - 2) {
-            gradPanel(g, px + 8, cy, SIDEBAR_W - 16, 40, 0xFF3B1A5E, 0xFF1B0D30, 0xFF120820);
-            logo(g, px + 14, cy + 6, 28);
-            sb(g, "Hellenic", px + 48, cy + 9, TEXT);
-            s(g, fit("by basilakos1", SIDEBAR_W - 16 - 44), px + 48, cy + 22, TEXT_DIM);
-        }
+    private void rule(int x, int y, int width) {
+        cur.rect(r(x), r(y), r(x + width), r(y) + bw, EDGE, EDGE);
     }
 
-    private void sideItem(GuiGraphics g, int mx, int my, int y, String name, String count, String icon, boolean selected) {
-        int x = px + 8, w = SIDEBAR_W - 16;
-        boolean hover = in(mx, my, x, y, w, 22);
-        if (selected) {
-            rpanel(g, x - 1, y - 1, w + 2, 24, 3f, 0x30C026D3);
-            gradPanel(g, x, y, w, 22, MAG_DK, 0xFF4A1470, 0xFF2D0B4A);
-        } else if (hover) {
-            gradPanel(g, x, y, w, 22, 0xFF4A2370, 0xFF241238, 0xFF190C28);
-        }
-        icon(g, icon, x + 8, y + 5, 12, selected ? 0xFFFFFFFF : (hover ? TEXT : TEXT_DIM));
-        s(g, name, x + 26, y + 6, selected || hover ? TEXT : TEXT_SOFT);
-        if (count != null) {
-            int cw = tw(count) + 10;
-            int cx = x + w - cw - 6;
-            gradPanel(g, cx, y + 4, cw, 14, selected ? 0xFFB033D0 : 0xFF2A1740, selected ? 0xFF6A1F95 : 0xFF1A0E2A, selected ? 0xFF6A1F95 : 0xFF1A0E2A);
-            s(g, count, cx + 5, y + 6, selected ? TEXT : TEXT_DIM);
+    // White masks in one texture atlas, tinted at submission.
+    private void glyph(int index, int x, int y, int size, int color) {
+        int h = index == 0 ? 64 : 128;
+        cur.blit(GLYPHS, r(x), r(y), (index % 8) * 128, (index / 8) * 128,
+                r(size), r(size * h / 128f), 128, h, 1024, 512, color);
+    }
+
+    private int navAt(double x, double y) {
+        if (!in(x, y, px + 4, vy + NAV_TOP, SIDEBAR_W - 8, NAV.length * NAV_STEP)) return -1;
+        return (int) ((y - vy - NAV_TOP) / NAV_STEP);
+    }
+
+    private void renderSidebar(GuiGraphics g, int mx, int my) {
+        navHover = navAt(mx, my);
+        int selected = switch (view) {
+            case HOME -> category;
+            case ACTIVE -> 7;
+            case SHOTS -> 9;
+            case CAPES -> 10;
+            case CREDITS -> 11;
+        };
+        for (int i = 0; i < NAV.length; i++) {
+            int y = vy + NAV_TOP + i * NAV_STEP;
+            if (i == selected || navHover == i) {
+                rpanel(g, px + 7, y, SIDEBAR_W - 14, 25, 3f, i == selected ? 0xFF22252D : 0xFF1F2027);
+                if (i == selected) fill(g, px + 8, y + 1, px + 10, y + 24, ACCENT);
+            }
+            int tint = i == selected ? ACCENT : (navHover == i ? TEXT : TEXT_SOFT);
+            if (NAV_ICONS[i] == null) {
+                glyph(i == 6 ? 13 : i == 7 ? 10 : 11, px + 22, y + 5, 14, tint);
+            } else {
+                icon(g, NAV_ICONS[i], px + 22, y + 5, 14, tint);
+            }
         }
     }
 
     private void renderTopBar(GuiGraphics g, int mx, int my) {
-        if (view == View.HOME) {
-            long sec = System.currentTimeMillis() / 1000;
-            if (sec != clockSecond) {
-                clockSecond = sec;
-                LocalTime now = LocalTime.now();
-                clockText = String.format("%02d:%02d", now.getHour(), now.getMinute());
-            }
-            int avail = searchX - (mainX + 14) - 14;
-            String act = activeTotal + " active";
-            int x0 = mainX + 14;
-            sb(g, fit(hello, avail), x0, py + 15, TEXT);
-            int x1 = x0 + twb(hello) + 14;
-            if (x1 + twb(clockText) <= searchX - 14) {
-                sb(g, clockText, x1, py + 15, MAG);
-                int x2 = x1 + twb(clockText) + 14;
-                if (x2 + twb(act) <= searchX - 14) {
-                    sb(g, act, x2, py + 15, GREEN);
-                }
-            }
-
-            gradPanel(g, searchX, py + 9, searchW, 24, search.focused ? MAG : EDGE, 0xFF0F0818, 0xFF0A0610);
-            icon(g, "search", searchX + 8, py + 15, 11, TEXT_DIM);
-            if (search.value.isEmpty() && !search.focused) {
-                s(g, "Search modules...", searchX + 24, py + 16, TEXT_FAINT);
-            } else {
-                String fitted = fit(search.value, searchW - 70);
-                s(g, fitted, searchX + 24, py + 16, TEXT);
-                if (search.focused && (System.currentTimeMillis() / 500) % 2 == 0) {
-                    int cx = searchX + 25 + tw(fitted);
-                    fill(g, cx, py + 14, cx + 1, py + 28, TEXT);
-                }
-            }
-            if (search.value.isEmpty()) {
-                String k = "Ctrl K";
-                int kw = tw(k) + 10;
-                gradPanel(g, searchX + searchW - kw - 5, py + 14, kw, 15, EDGE, 0xFF1A0E2A, 0xFF1A0E2A);
-                s(g, k, searchX + searchW - kw, py + 16, TEXT_DIM);
-            }
-        } else {
-            boolean hover = in(mx, my, mainX + 14, py + 10, 100, 20);
-            s(g, "<  All modules", mainX + 14, py + 15, hover ? TEXT : TEXT_DIM);
+        logo(g, px + 13, py + 7, 28);
+        drawSeq(g, seq("HELLENIC", true), px + 49, py + 12, TEXT, 1.52f);
+        drawSeq(g, seq("v13", false), px + 133, py + 15, TEXT_DIM, 1.15f);
+        fill(g, px + 177, py + 9, px + 178, py + 34, EDGE);
+        if (view != View.HOME) {
+            s(g, "<  Back to modules", px + 201, py + 16,
+                    in(mx, my, px + 196, py + 8, 118, 27) ? ACCENT : TEXT_DIM);
+            return;
         }
+        drawSeq(g, seq(heading, true), px + 195, py + 12, TEXT, 1.5f);
+        gradPanel(g, searchX, py + 9, searchW, 25, search.focused ? ACCENT : EDGE_HOVER, 0xFF15161B, 0xFF101116);
+        glyph(9, searchX + 8, py + 15, 13, TEXT_SOFT);
+        boolean empty = search.value.isEmpty();
+        String fitted = empty ? "" : fit(search.value, searchW - 48);
+        s(g, empty && !search.focused ? "Search modules..." : fitted, searchX + 27, py + 16, empty ? TEXT_DIM : TEXT);
+        if (search.focused && (System.currentTimeMillis() / 500) % 2 == 0) {
+            int cx = searchX + 28 + tw(fitted);
+            fill(g, cx, py + 15, cx + 1, py + 28, ACCENT);
+        }
+        if (empty) {
+            rpanel(g, searchX + searchW - 42, py + 13, 36, 17, 3f, 0xFF30323C);
+            cs(g, "Ctrl K", searchX + searchW - 24, py + 16, TEXT_SOFT, false);
+        } else {
+            glyph(21, searchX + searchW - 18, py + 16, 11, TEXT_DIM);
+        }
+        s(g, resultLabel, mainX + 19, vy + 10, TEXT_SOFT);
+        int dot = mainX + 32 + tw(resultLabel);
+        glyph(1, dot, vy + 14, 4, ACCENT);
+        sb(g, enabledLabel, dot + 10, vy + 10, ACCENT);
+        rule(mainX + 18, vy + LIST_TOP - 1, LIST_W - 36);
     }
-
-    // ---- cards ----
 
     private void renderCards(GuiGraphics g, int mx, int my) {
         if (shown.isEmpty()) {
-            cs(g, "No modules found", vx + vw / 2, vy + 40, TEXT_DIM, false);
+            cs(g, "No modules found", mainX + LIST_W / 2, vy + 65, TEXT_DIM, false);
             return;
         }
-        int step = CARD_H + GAP;
-        int firstRow = Math.max(0, (int) (scroll / step));
-        int lastRow = Math.min((shown.size() + cols - 1) / cols - 1, (int) ((scroll + vh) / step));
-        for (int r = firstRow; r <= lastRow; r++) {
-            int cy = vy + 4 + r * step - (int) scroll;
-            for (int c = 0; c < cols; c++) {
-                int idx = r * cols + c;
-                if (idx >= shown.size()) {
-                    break;
-                }
-                drawCard(g, shown.get(idx), vx + c * (cardW + GAP), cy, mx, my);
-            }
+        int first = (int) scroll / STEP;
+        int end = Math.min(shown.size(), ((int) scroll + vh - LIST_TOP + STEP - 1) / STEP);
+        for (int i = first; i < end; i++) {
+            drawCard(g, shown.get(i), mainX + 9, vy + LIST_TOP + i * STEP - (int) scroll, mx, my);
         }
+    }
+
+    private static int moduleGlyph(WebModules.Def d) {
+        return switch (d.component()) {
+            case "FullBright", "LightLevel" -> 2;
+            case "ArmorOverlay" -> 3;
+            case "ShulkerTooltip", "BlockESP", "BlockEntityDistance", "Scaffold" -> 4;
+            case "AdvancedTooltips", "ServerPlugins", "Debugging" -> 5;
+            case "ExplorationMiniMap", "EndCityChunks", "AreaMine" -> 6;
+            case "DeathCoordinates", "HitboxSize", "Reach" -> 7;
+            case "Fog", "NoWeather", "FakeWeather", "MovementHack" -> 8;
+            case "Zoom", "FreeCam" -> 9;
+            case "StatusOverlay", "MonacoEditorConfig" -> 10;
+            case "Core", "Profiles" -> 13;
+            case "FakeLag", "StatusEffects" -> 14;
+            case "KeyBindingScripts", "LockInputs", "InvMove" -> 15;
+            case "Performance", "Tps" -> 16;
+            case "WorldMarkers", "LogoutSpots", "TeleportHack" -> 17;
+            case "BobHurt", "AutoEat", "AntiHunger" -> 18;
+            case "Chunks", "NewChunks" -> 24;
+            case "AutoTotem", "AutoStunner" -> 30;
+            case "HellenicCape", "ElytraHack", "FlyHack" -> 29;
+            case "ChatUtilities", "EntityTitle" -> 28;
+            case "UserName", "EntityOwner", "EntityESP" -> 27;
+            case "ContainerButtons", "ContainerSummary", "AutoCraft" -> 26;
+            case "Schematica", "AutoDisconnect" -> 25;
+            case "WorldDownload", "AutoDrop", "NoFall" -> 31;
+            default -> switch (d.group()) {
+                case "automation" -> 13;
+                case "hacks" -> 19;
+                case "esp" -> 7;
+                default -> 23;
+            };
+        };
+    }
+
+    private static String summary(WebModules.Def d) {
+        return switch (d.component()) {
+            case "ShulkerTooltip" -> "Hover over a shulker to see its contents.";
+            case "AdvancedTooltips" -> "Display extra item information.";
+            case "ExplorationMiniMap" -> "Press Tab to show the mini map.";
+            case "DeathCoordinates" -> "Show coordinates on the death screen.";
+            case "Fog" -> "Disable fog from water, lava and snow.";
+            case "Chunks" -> "Override the server render distance.";
+            default -> {
+                Meta m = meta().get(d.component());
+                yield m == null || m.desc().isBlank() ? "Open settings" : m.desc();
+            }
+        };
+    }
+
+    private Card prepareCard(WebModules.Def d, boolean toggleable) {
+        int space = cardW - 54 - (toggleable ? 53 : 30);
+        String name = d.name();
+        if (twb(name) > space) name = fit(name, space - 10);
+        return new Card(name, fit(summary(d), space), moduleGlyph(d));
     }
 
     private void drawCard(GuiGraphics g, WebModules.Def d, int x, int y, int mx, int my) {
         Boolean st = statuses.get(d.component());
-        boolean toggleable = st != null;
+        boolean toggleable = st != null && configs.containsKey(d.component());
         boolean on = toggleable && st;
-        boolean hover = in(mx, my, x, y, cardW, CARD_H) && in(mx, my, mainX, vy, mainW, vh);
+        int height = view == View.HOME ? STEP : CARD_H;
+        boolean hover = in(mx, my, x, y, cardW, height) && my >= vy + (view == View.HOME ? LIST_TOP : 0) && my < vy + vh;
 
-        // smooth switch animation
-        float a = switchAnim.getOrDefault(d.component(), on ? 1f : 0f);
         float target = on ? 1f : 0f;
-        if (a != target) {
-            a += (target - a) * 0.3f;
-            if (Math.abs(target - a) < 0.02f) {
-                a = target;
-            }
+        Float previous = switchAnim.get(d.component());
+        float a = previous == null ? target : previous;
+        if (previous == null || a != target) {
+            a += (target - a) * motion;
+            if (Math.abs(target - a) < 0.02f) a = target;
+            if (a != target) gridReady = false;
             switchAnim.put(d.component(), a);
         }
 
-        if (on) {
-            rpanel(g, x - 2, y - 2, cardW + 4, CARD_H + 4, 4f, 0x18D946EF);
-            rpanel(g, x - 1, y - 1, cardW + 2, CARD_H + 2, 3.2f, 0x34D946EF);
+        Card card = cards.get(d.component());
+        if (card == null) {
+            card = prepareCard(d, toggleable);
+            cards.put(d.component(), card);
         }
-        gradPanel(g, x, y, cardW, CARD_H,
-                on ? mix(0xFF9A2BC0, MAG, a) : (hover ? EDGE_HOVER : EDGE),
-                on ? 0xFF33105A : (hover ? 0xFF251442 : 0xFF1A0D30),
-                on ? 0xFF1C0A36 : (hover ? 0xFF180C2C : 0xFF120820));
-
-        int rightPad = toggleable ? 60 : 32;
-        String name = fit(d.name(), cardW - 40 - rightPad);
-        sb(g, name, x + 14, y + 8, TEXT);
-
-        // (i) info icon next to the name: hover to read the full description
-        int ix = x + 14 + twb(name) + 6, iy = y + 8;
-        boolean infoHover = in(mx, my, ix - 2, iy - 2, 15, 15) && in(mx, my, mainX, vy, mainW, vh);
-        icon(g, "info", ix, iy, 11, infoHover ? MAG : TEXT_FAINT);
-        if (infoHover) {
-            tipDef = d;
+        if (view == View.HOME) rule(x + 9, y + height - 1, cardW - 18);
+        if (d == current || hover || view == View.ACTIVE) {
+            int bg = d == current ? 0xFF272931 : (hover ? 0xFF1D1F26 : 0xFF181A21);
+            rpanel(g, x, y + 1, cardW, height - 2, 2f, bg);
+            if (d == current) fill(g, x + 1, y + 2, x + 3, y + height - 2, ACCENT);
         }
-
-        Meta m = meta().get(d.component());
-        String sub = m != null && !m.desc().isEmpty() ? m.desc() : d.group().substring(0, 1).toUpperCase(Locale.ROOT) + d.group().substring(1);
-        s(g, fit(sub, cardW - 22 - rightPad), x + 14, y + 22, on ? TEXT_SOFT : TEXT_DIM);
-
+        glyph(card.glyph(), x + 15, y + height / 2 - 9, 18, TEXT);
+        drawSeq(g, seq(card.name(), true), x + 51, y + height / 2 - 14, TEXT, 1.11f);
+        s(g, card.subtitle(), x + 51, y + height / 2 + 2, TEXT_DIM);
         if (toggleable) {
-            drawSwitch(g, x + cardW - 44, y + (CARD_H - 16) / 2, a);
+            drawSwitch(g, x + cardW - 44, y + height / 2 - 8, a);
         } else {
-            sb(g, ">", x + cardW - 20, y + 14, hover ? TEXT : TEXT_FAINT);
+            glyph(20, x + cardW - 33, y + height / 2 - 6, 12, TEXT_FAINT);
         }
     }
 
     private void drawSwitch(GuiGraphics g, int sx, int sy, float a) {
-        int sw = 32, sh = 16;
-        if (a > 0.5f) {
-            rpanel(g, sx - 2, sy - 2, sw + 4, sh + 4, 4f, 0x40E040F0);
-        }
-        rpanel(g, sx, sy, sw, sh, 4f, mix(0xFF3A3050, MAG, a));
-        rpanel(g, sx + 1, sy + 1, sw - 2, sh - 2, 3.4f, mix(TRACK_OFF, 0xFFB01CC4, a));
-        int kx = sx + 3 + Math.round((sw - sh) * a);
-        rpanel(g, kx, sy + 3, sh - 6, sh - 6, 3f, 0xFFFFFFFF);
-    }
-
-    private void renderTooltip(GuiGraphics g, int mx, int my) {
-        WebModules.Def d = tipDef;
-        Meta m = meta().get(d.component());
-        if (m == null || m.desc().isEmpty()) {
-            return;
-        }
-        if (tipFor != d) {
-            tipFor = d;
-            tipLines = font.split(Component.literal(m.desc()).withStyle(STYLE), 230);
-        }
-        int lh = 12, w = twb(d.name());
-        for (FormattedCharSequence l : tipLines) {
-            w = Math.max(w, font.width(l));
-        }
-        int bw2 = w + 22, bh = 12 + 16 + tipLines.size() * lh + 8;
-        int x = mx + 12, y = my + 14;
-        if (x + bw2 > px + pw) {
-            x = mx - bw2 - 8;
-        }
-        if (y + bh > py + ph) {
-            y = py + ph - bh - 4;
-        }
-        gradPanel(g, x, y, bw2, bh, MAG_DK, 0xFF140A22, 0xFF0F0818);
-        sb(g, d.name(), x + 11, y + 9, TEXT);
-        for (int i = 0; i < tipLines.size(); i++) {
-            drawSeq(g, tipLines.get(i), x + 11, y + 26 + i * lh, TEXT_DIM, 1f);
-        }
-    }
-
-    // ---- module page ----
-
-    private void renderModule(GuiGraphics g, int mx, int my) {
-        int ox = vx, oy = vy - (int) scroll;
-
-        String kicker = current.group().toUpperCase(Locale.ROOT);
-        int kw = twb(kicker) + 28;
-        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF2A1040);
-        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, MAG);
-        sb(g, kicker, ox + 20, oy + 10, MAG);
-
-        drawSeq(g, seq(current.name(), true), ox, oy + 32, TEXT, 1.9f);
-
-        String web = "Open in web panel";
-        int bw2 = tw(web) + 36, bx = ox + vw - bw2, by = oy + 36;
-        boolean webHover = in(mx, my, bx, by, bw2, 22);
-        gradPanel(g, bx, by, bw2, 22, webHover ? MAG : EDGE, webHover ? 0xFF3A1760 : 0xFF1B0D30, 0xFF120820);
-        icon(g, "web", bx + 9, by + 5, 12, webHover ? TEXT : TEXT_DIM);
-        s(g, web, bx + 26, by + 7, TEXT);
-
-        for (int i = 0; i < descLines.size(); i++) {
-            drawSeq(g, descLines.get(i), ox, oy + 72 + i * 13, TEXT_DIM, 1f);
-        }
-        if (pageMessage != null) {
-            s(g, pageMessage, ox, oy + rowsTop, TEXT_DIM);
-        }
-
-        float top = scroll - 40, bottom = scroll + vh + 10;
-        for (int i = 0; i < rows.size(); i++) {
-            Row r = rows.get(i);
-            if (r.y + 30 < top || r.y > bottom) {
-                continue;
-            }
-            int ry = oy + r.y;
-            switch (r.kind) {
-                case K_SECTION -> {
-                    sb(g, r.label.toUpperCase(Locale.ROOT), ox + 2, ry + 12, MAG);
-                    fill(g, ox, ry + 28, ox + vw, ry + 29, EDGE);
-                }
-                case K_BOOL -> {
-                    boolean on = r.owner.get(r.key).getAsBoolean();
-                    boolean hover = in(mx, my, ox, ry, vw, 30) && in(mx, my, mainX, vy, mainW, vh);
-                    gradPanel(g, ox, ry, vw, 30, on ? 0xFF9A2BC0 : (hover ? EDGE_HOVER : EDGE),
-                            on ? 0xFF33105A : (hover ? 0xFF251442 : 0xFF1A0D30), on ? 0xFF1C0A36 : 0xFF120820);
-                    s(g, fit(r.label, vw - 120), ox + 14, ry + 9, on ? TEXT : TEXT_SOFT);
-                    String stt = on ? "ON" : "OFF";
-                    sb(g, stt, ox + vw - 44 - 10 - twb(stt), ry + 9, on ? GREEN : TEXT_FAINT);
-                    drawSwitch(g, ox + vw - 44, ry + 7, on ? 1f : 0f);
-                }
-                case K_VALUE -> {
-                    boolean hover = in(mx, my, ox, ry, vw, 30) && in(mx, my, mainX, vy, mainW, vh);
-                    gradPanel(g, ox, ry, vw, 30, hover ? EDGE_HOVER : EDGE, hover ? 0xFF251442 : 0xFF1A0D30, 0xFF120820);
-                    s(g, fit(r.label, vw - 190), ox + 14, ry + 9, TEXT_SOFT);
-                    int fw = 140, fx = ox + vw - fw - 8;
-                    if (i == editingRow) {
-                        gradPanel(g, fx, ry + 4, fw, 22, MAG, 0xFF0F0818, 0xFF0A0610);
-                        String fitted = fit(editor.value, fw - 18);
-                        s(g, fitted, fx + 8, ry + 10, TEXT);
-                        if ((System.currentTimeMillis() / 500) % 2 == 0) {
-                            int cx = fx + 9 + tw(fitted);
-                            fill(g, cx, ry + 8, cx + 1, ry + 22, TEXT);
-                        }
-                    } else {
-                        JsonElement v = r.owner.get(r.key);
-                        String val = v == null || v.isJsonNull() ? "" : v.getAsString();
-                        gradPanel(g, fx, ry + 4, fw, 22, EDGE, 0xFF0F0818, 0xFF0A0610);
-                        s(g, fit(val, fw - 18), fx + 8, ry + 10, TEXT);
-                    }
-                }
-                default -> s(g, r.label + "   (edit in the web panel)", ox + 14, ry + 9, TEXT_FAINT);
-            }
-        }
+        glyph(0, sx, sy, 32, mix(TRACK_OFF, ACCENT, a));
+        glyph(1, sx + 2 + Math.round(16 * a), sy + 2, 12, TEXT);
     }
 
     private void renderScrollbar(GuiGraphics g) {
-        float max = maxScroll();
-        if (max <= 0) {
+        boolean home = view == View.HOME;
+        int offset = home ? LIST_TOP : 0;
+        scrollbar(home ? mainX + LIST_W - 4 : px + pw - 6, vy + offset, vh - offset, scroll, maxScroll());
+        if (home) scrollbar(px + pw - 5, vy, vh, detailScroll, detailMax);
+    }
+
+    private void scrollbar(int x, int top, int height, float offset, float max) {
+        if (max <= 0) return;
+        int h = Math.max(20, (int) (height * height / (height + max)));
+        int y = top + (int) ((height - h) * offset / max);
+        cur.rect(r(x), r(y), r(x + 2), r(y + h), 0xFF444751, 0xFF444751);
+    }
+
+    private void renderModule(GuiGraphics g, int mx, int my) {
+        int x = detailX, y = vy - (int) detailScroll;
+        if (current == null) {
+            cs(g, "Select a module", x + detailW / 2, vy + 65, TEXT_DIM, false);
             return;
         }
-        int trackX = px + pw - 10;
-        int thumbH = Math.max(24, (int) (vh * (vh / (vh + max))));
-        int thumbY = vy + (int) ((vh - thumbH) * (scroll / max));
-        rpanel(g, trackX, vy, 3, vh, 1f, 0xFF140A22);
-        rpanel(g, trackX, thumbY, 3, thumbH, 1f, MAG);
+        glyph(moduleGlyph(current), x, y + 18, 27, TEXT);
+        float scale = Math.min(1.55f, (float) (detailW - 40) / Math.max(1, twb(current.name())));
+        drawSeq(g, seq(current.name(), true), x + 40, y + 13, TEXT, scale);
+        for (int i = 0; i < descLines.size(); i++) {
+            drawSeq(g, descLines.get(i), x + 40, y + 36 + i * 13, TEXT_DIM, 1f);
+        }
+        rule(x, y + rowsTop, detailW);
+        if (pageMessage != null) s(g, fit(pageMessage, detailW), x, y + rowsTop + 12, TEXT_DIM);
+        if (previewY >= 0) drawSample(g, x, y + previewY);
+
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = rows.get(i);
+            int ry = y + row.y;
+            if (ry > vy + vh) break;
+            if (ry + 36 < vy) continue;
+            boolean hover = in(mx, my, x, ry, detailW, 36);
+            if (hover && (row.kind == K_BOOL || row.kind == K_VALUE)) {
+                rpanel(g, x - 5, ry + 2, detailW + 10, 32, 3f, 0xFF1E2026);
+            }
+            switch (row.kind) {
+                case K_SECTION -> sb(g, row.label, x, ry + 12, ACCENT);
+                case K_BOOL -> {
+                    boolean on = row.owner.get(row.key).getAsBoolean();
+                    if (previewY >= 0 && row.key.equals("showOriginal")) {
+                        gradPanel(g, x + 2, ry + 11, 14, 14, on ? ACCENT : TEXT_DIM, PANEL, PANEL);
+                        if (on) glyph(22, x + 3, ry + 12, 12, ACCENT);
+                        sb(g, row.label, x + 25, ry + 12, TEXT);
+                    } else {
+                        sb(g, fit(row.label, detailW - 52), x, ry + 12, TEXT);
+                        drawSwitch(g, x + detailW - 32, ry + 10, on ? 1f : 0f);
+                    }
+                }
+                case K_VALUE -> {
+                    s(g, fit(row.label, detailW - 112), x, ry + 12, TEXT_SOFT);
+                    int fx = x + detailW - 102;
+                    boolean editing = editingRow == i;
+                    gradPanel(g, fx, ry + 6, 102, 24, editing ? ACCENT : EDGE, PANEL, PANEL);
+                    JsonElement value = row.owner.get(row.key);
+                    String text = editing ? editor.value : value == null || value.isJsonNull() ? "" : value.getAsString();
+                    String fitted = fit(text, 85);
+                    s(g, fitted, fx + 7, ry + 12, TEXT);
+                    if (editing && System.currentTimeMillis() / 500 % 2 == 0) {
+                        int cx = fx + 8 + tw(fitted);
+                        fill(g, cx, ry + 11, cx + 1, ry + 25, ACCENT);
+                    }
+                }
+                default -> {
+                    s(g, fit(row.label, detailW - 85), x, ry + 12, TEXT_SOFT);
+                    s(g, "Web panel", x + detailW - 65, ry + 12, TEXT_FAINT);
+                }
+            }
+            rule(x, ry + 36, detailW);
+        }
+        boolean over = in(mx, my, x, y + webY, detailW, 24);
+        glyph(20, x, y + webY + 6, 12, over ? ACCENT : TEXT_DIM);
+        s(g, "Open in web panel", x + 18, y + webY + 6, over ? ACCENT : TEXT_DIM);
+    }
+
+    private int tileSize() {
+        return Math.round(32 * previewPercent / 100f);
+    }
+
+    private void drawSample(GuiGraphics g, int x, int y) {
+        int size = r(146);
+        cur.blit(BOX, r(x - 15), r(y + 7), 0, 0, size, size, 1280, 1280, 1280, 1280, -1);
+        int t = tileSize(), left = x + 204 - 2 * t;
+        gradPanel(g, left - 6, y + 80 - t - 6, 4 * t + 12, 2 * t + 12, TEXT_DIM, 0xFF252730, 0xFF191B21);
+        for (int i = 0; i < 8; i++) {
+            int sx = left + i % 4 * t, sy = y + 80 - t + i / 4 * t;
+            gradPanel(g, sx, sy, t, t, EDGE, 0xFF121318, 0xFF191A20);
+        }
+        rule(x, y + 160, detailW);
+        sb(g, "Preview size", x, y + 173, TEXT);
+        int start = x + 88, end = x + detailW - 45;
+        int knob = start + (previewPercent - 60) * (end - start) / 50;
+        fill(g, start, y + 178, end, y + 181, TRACK_OFF);
+        fill(g, start, y + 178, knob, y + 181, ACCENT);
+        glyph(1, knob - 5, y + 174, 11, TEXT);
+        s(g, previewLabel, end + 10, y + 173, TEXT_SOFT);
+        rule(x, y + 198, detailW);
+    }
+
+    // Sample stacks are only for the menu. Never read or modify player inventory.
+    private void renderSampleItems(GuiGraphics g) {
+        if (sampleItems == null) {
+            sampleItems = new ItemStack[] { new ItemStack(Items.DIAMOND), new ItemStack(Items.GOLD_INGOT),
+                    new ItemStack(Items.EMERALD), new ItemStack(Items.REDSTONE), new ItemStack(Items.ENCHANTED_BOOK),
+                    new ItemStack(Items.ENDER_PEARL), new ItemStack(Items.GOLDEN_APPLE), new ItemStack(Items.POTION) };
+        }
+        int t = tileSize(), left = detailX + 204 - 2 * t;
+        int top = vy - (int) detailScroll + previewY + 80 - t;
+        g.enableScissor(r(detailX), r(vy), r(detailX + detailW), r(vy + vh));
+        for (int i = 0; i < sampleItems.length; i++) {
+            int x = left + i % 4 * t, y = top + i / 4 * t;
+            float scale = r(t - 8) / 16f;
+            g.pose().pushMatrix();
+            g.pose().translate(r(x + 4), r(y + 4));
+            g.pose().scale(scale, scale);
+            g.renderFakeItem(sampleItems[i], 0, 0);
+            g.pose().popMatrix();
+        }
+        g.disableScissor();
     }
 
     // ============================================================ module page logic
 
-    private void openModule(WebModules.Def def, boolean keepScroll) {
+    private void openModule(WebModules.Def def) {
         current = def;
-        view = View.MODULE;
+        gridReady = false;
         editingRow = -1;
         editor.focused = false;
-        search.focused = false;
+        draggingPreview = false;
+        detailScroll = detailTarget = detailMax = 0;
+        previewY = -1;
         rows.clear();
         pageMessage = null;
         api = null;
         json = null;
-
-        if (!def.dangerous()) {
-            ApiHandler handler = ApiHandler.current;
-            if (handler == null) {
-                handler = new ApiHandler();
-            }
-            String route = def.api().isEmpty() ? def.path() : def.api();
-            if (!route.isEmpty()) {
-                api = handler.find(route);
-            }
-        }
+        if (def == null) return;
+        lastSelection = def.component();
+        api = configs.get(def.component());
         if (api == null) {
-            pageMessage = def.dangerous()
-                    ? "This action is only available in the web panel."
-                    : "This module is configured in the web panel - use the button above.";
+            pageMessage = "Open the web panel to continue.";
         } else {
             loadJson();
         }
         layoutModule();
-        if (!keepScroll) {
-            scroll = scrollTarget = 0;
-        }
     }
 
     private void loadJson() {
@@ -1074,32 +1133,34 @@ public class HellenicMenuScreen extends Screen {
                 json = e.getAsJsonObject();
             } else {
                 json = null;
-                pageMessage = "This module is configured in the web panel - use the button above.";
+                pageMessage = "Settings are available in the web panel.";
             }
         } catch (Throwable t) {
             json = null;
-            pageMessage = "This module is configured in the web panel - use the button above.";
+            pageMessage = "Settings are available in the web panel.";
         }
     }
 
     private void layoutModule() {
         rows.clear();
         Meta m = meta().get(current.component());
-        descLines = m != null && !m.desc().isEmpty() ? font.split(Component.literal(m.desc()).withStyle(STYLE), vw) : List.of();
-        rowsTop = 72 + descLines.size() * 13 + 14;
-        int y = rowsTop;
-
-        if (json != null) {
-            y = buildRows(m, y);
+        String description = m == null ? "" : m.desc();
+        boolean shulker = current.component().equals("ShulkerTooltip");
+        if (shulker) description = summary(current);
+        descLines = description.isEmpty() ? List.of() : font.split(Component.literal(description).withStyle(STYLE), detailW - 40);
+        rowsTop = 49 + Math.max(1, descLines.size()) * 13;
+        int bottom = json == null ? rowsTop : buildRows(m, rowsTop);
+        previewY = -1;
+        if (shulker && !rows.isEmpty() && "enabled".equals(rows.getFirst().key)) {
+            previewY = rowsTop + 36;
+            for (int i = 1; i < rows.size(); i++) rows.get(i).y += 198;
+            bottom += 198;
         }
-        if (rows.isEmpty() && pageMessage == null) {
-            pageMessage = "No simple settings here - use the web panel.";
-        }
-        if (pageMessage != null) {
-            y += 24;
-        }
-        contentH = y + 20;
-        clampScroll();
+        if (rows.isEmpty() && pageMessage == null) pageMessage = "Settings are available in the web panel.";
+        webY = bottom + (pageMessage == null ? (previewY >= 0 ? 14 : 8) : 35);
+        detailMax = Math.max(0, webY + 30 - vh);
+        detailScroll = Math.min(detailScroll, detailMax);
+        detailTarget = Math.min(detailTarget, detailMax);
     }
 
     private int buildRows(Meta m, int y) {
@@ -1219,9 +1280,7 @@ public class HellenicMenuScreen extends Screen {
         } catch (Throwable ignored) {
         }
         loadJson();
-        float keep = scrollTarget;
         layoutModule();
-        scrollTarget = Math.min(keep, maxScroll());
         refreshStatuses();
     }
 
@@ -1273,101 +1332,75 @@ public class HellenicMenuScreen extends Screen {
             return false;
         }
 
-        if (mx < px + SIDEBAR_W) {
-            if (button == 0) {
-                clickSidebar(mx, my);
-            }
-            return true;
-        }
-
-        if (my < vy) {
-            if (view == View.HOME) {
-                if (in(mx, my, searchX, py + 9, searchW, 24)) {
-                    search.focused = true;
-                    return true;
-                }
-                search.focused = false;
+        draggingPreview = false;
+        int nav = navAt(mx, my);
+        if (nav >= 0 && button == 0) {
+            finishEdit(true);
+            search.focused = false;
+            if (nav <= WebModules.GROUPS.length) {
+                lastSelection = nav == 4 ? "ShulkerTooltip" : "";
+                category = lastCategory = nav;
+                lastScroll = 0;
+                goHome();
             } else {
-                if (button == 0 && in(mx, my, mainX + 14, py + 10, 100, 20)) {
-                    goHome();
-                    return true;
-                }
-                if (editingRow >= 0) {
-                    finishEdit(true);
+                switch (nav) {
+                    case 7 -> openActive();
+                    case 8 -> openWeb("");
+                    case 9 -> openShots();
+                    case 10 -> openCapes();
+                    case 11 -> openCredits();
+                    case 12 -> onClose();
                 }
             }
             return true;
         }
-
-        search.focused = false;
-        double cy = my - vy + scroll;
-        double cx = mx - vx;
-
-        if (editingRow >= 0) {
-            Row r = rows.get(editingRow);
-            if (in(cx, cy, vw - 148, r.y + 4, 140, 22)) {
+        if (view == View.HOME) {
+            double dx = mx - detailX, dy = my - vy + (int) detailScroll;
+            if (editingRow >= 0) {
+                if (in(dx, dy, detailW - 102, rows.get(editingRow).y + 6, 102, 24)) return true;
+                finishEdit(true);
+            }
+            search.focused = in(mx, my, searchX, py + 9, searchW, 25);
+            if (search.focused) {
+                if (mx >= searchX + searchW - 21 && !search.value.isEmpty()) {
+                    search.value = "";
+                    searchChanged(search);
+                }
                 return true;
             }
-            finishEdit(true);
-        }
-        if (view == View.CREDITS) {
-            return clickCredits(button, cx, cy);
-        }
-        if (view == View.SHOTS) {
-            return clickShots(button, cx, cy);
-        }
-        if (view == View.ACTIVE) {
-            return clickActive(button, cx, cy);
-        }
-        if (view == View.CAPES) {
-            return clickCapes(button, cx, cy);
-        }
-        return view == View.HOME ? clickCards(button, cx, cy) : clickModule(button, cx, cy);
-    }
-
-    private void clickSidebar(double mx, double my) {
-        int iy = py + 66;
-        for (int i = 0; i <= WebModules.GROUPS.length; i++) {
-            if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-                if (view != View.HOME) {
-                    goHome();
+            if (my < vy || my >= vy + vh) return true;
+            if (mx >= mainX + LIST_W) return clickModule(button, dx, dy);
+            if (!in(mx, my, mainX + 9, vy + LIST_TOP, cardW, vh - LIST_TOP)) return true;
+            int index = ((int) (my - vy - LIST_TOP) + (int) scroll) / STEP;
+            if (index >= shown.size()) return true;
+            WebModules.Def def = shown.get(index);
+            if (button == 1 || (button == 0 && mx >= mainX + LIST_W - 62 && statuses.containsKey(def.component()) && configs.containsKey(def.component()))) {
+                quickToggle(def);
+                if (def == current) {
+                    float saved = detailTarget;
+                    openModule(def);
+                    detailScroll = detailTarget = Math.min(saved, detailMax);
                 }
-                category = lastCategory = i;
-                search.focused = false;
-                rebuildList();
-                return;
+            } else if (button == 0) {
+                activate(def);
             }
-            iy += 24;
+            return true;
         }
-        iy += 6 + 14;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            openWeb("");
-            return;
+
+        if (button == 0 && in(mx, my, px + 196, py + 8, 118, 27)) {
+            goHome();
+            return true;
         }
-        iy += 24;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            openActive();
-            return;
-        }
-        iy += 24;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            openCapes();
-            return;
-        }
-        iy += 24;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            openShots();
-            return;
-        }
-        iy += 24;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            openCredits();
-            return;
-        }
-        iy += 24;
-        if (in(mx, my, px + 8, iy, SIDEBAR_W - 16, 22)) {
-            onClose();
-        }
+        if (!in(mx, my, vx, vy, vw, vh)) return false;
+        double cy = my - vy + (int) scroll;
+        double cx = mx - vx;
+        return switch (view) {
+            case CREDITS -> clickCredits(button, cx, cy);
+            case SHOTS -> clickShots(button, cx, cy);
+            case ACTIVE -> clickActive(button, cx, cy);
+            case CAPES -> clickCapes(button, cx, cy);
+            default -> false;
+        };
     }
 
     private void openCredits() {
@@ -1389,9 +1422,9 @@ public class HellenicMenuScreen extends Screen {
 
         String kicker = "TEAM";
         int kw = twb(kicker) + 28;
-        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF2A1040);
-        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, MAG);
-        sb(g, kicker, ox + 20, oy + 10, MAG);
+        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF11333A);
+        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, ACCENT);
+        sb(g, kicker, ox + 20, oy + 10, ACCENT);
         drawSeq(g, seq("Credits", true), ox, oy + 32, TEXT, 1.9f);
         s(g, "The people behind Hellenic Client.", ox, oy + 72, TEXT_DIM);
 
@@ -1399,7 +1432,7 @@ public class HellenicMenuScreen extends Screen {
         for (int i = 0; i < CREDIT_NAMES.length; i++) {
             int x = ox + (i % 2) * (cw + GAP), y = oy + 100 + (i / 2) * 50;
             boolean hover = in(mx, my, x, y, cw, 42) && in(mx, my, mainX, vy, mainW, vh);
-            gradPanel(g, x, y, cw, 42, hover ? EDGE_HOVER : EDGE, hover ? 0xFF251442 : 0xFF1A0D30, 0xFF120820);
+            gradPanel(g, x, y, cw, 42, hover ? EDGE_HOVER : EDGE, hover ? 0xFF2C3037 : 0xFF1E2026, 0xFF15171C);
             int col = CREDIT_COLORS[i % CREDIT_COLORS.length];
             gradPanel(g, x + 8, y + 7, 28, 28, col, mix(col, 0xFF000000, 0.15f), mix(col, 0xFF000000, 0.45f));
             cs(g, CREDIT_NAMES[i].substring(0, 1).toUpperCase(Locale.ROOT), x + 22, y + 15, 0xFFFFFFFF, true);
@@ -1409,13 +1442,13 @@ public class HellenicMenuScreen extends Screen {
         // Discord card
         int dy = oy + 212;
         boolean dh = in(mx, my, ox, dy, vw, 64) && in(mx, my, mainX, vy, mainW, vh);
-        gradPanel(g, ox, dy, vw, 64, dh ? MAG : MAG_DK, dh ? 0xFF3A1760 : 0xFF2A1048, 0xFF150A2A);
+        gradPanel(g, ox, dy, vw, 64, dh ? ACCENT : ACCENT_DK, dh ? 0xFF393459 : 0xFF133741, 0xFF102028);
         sb(g, "Join our Discord", ox + 16, dy + 13, TEXT);
         s(g, "Support, updates and suggestions.", ox + 16, dy + 28, TEXT_DIM);
-        s(g, "discord.gg/tx3Z54Qmkt", ox + 16, dy + 42, MAG);
+        s(g, "discord.gg/tx3Z54Qmkt", ox + 16, dy + 42, ACCENT);
         String btn = "Open Discord";
         int bw2 = tw(btn) + 28, bx = ox + vw - bw2 - 14, by = dy + 21;
-        gradPanel(g, bx, by, bw2, 22, dh ? 0xFFFFFFFF : MAG, MAG_DK, 0xFF7A1590);
+        gradPanel(g, bx, by, bw2, 22, dh ? 0xFFFFFFFF : ACCENT, ACCENT_DK, 0xFF124753);
         cs(g, btn, bx + bw2 / 2, by + 6, 0xFFFFFFFF, true);
     }
 
@@ -1453,6 +1486,7 @@ public class HellenicMenuScreen extends Screen {
         }
         cols = vw >= 380 ? 2 : 1;
         cardW = (vw - GAP * (cols - 1)) / cols;
+        cards.clear();
         int rowsN = (active.size() + cols - 1) / cols;
         contentH = ACTIVE_TOP + Math.max(rowsN * (CARD_H + GAP), 40) + 20;
         clampScroll();
@@ -1463,9 +1497,9 @@ public class HellenicMenuScreen extends Screen {
 
         String kicker = "OVERVIEW";
         int kw = twb(kicker) + 28;
-        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF2A1040);
-        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, MAG);
-        sb(g, kicker, ox + 20, oy + 10, MAG);
+        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF11333A);
+        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, ACCENT);
+        sb(g, kicker, ox + 20, oy + 10, ACCENT);
         drawSeq(g, seq("Active Modules", true), ox, oy + 32, TEXT, 1.9f);
 
         s(g, active.isEmpty() ? "No modules are enabled right now."
@@ -1477,7 +1511,7 @@ public class HellenicMenuScreen extends Screen {
         String label = "Toggle HUD";
         int bw2 = tw(label) + 32 + 36, bx = ox + vw - bw2, by = oy + 36;
         boolean hh = in(mx, my, bx, by, bw2, 24) && in(mx, my, mainX, vy, mainW, vh);
-        gradPanel(g, bx, by, bw2, 24, hudOn ? MAG : (hh ? EDGE_HOVER : EDGE), hudOn ? 0xFF33105A : 0xFF1B0D30, 0xFF120820);
+        gradPanel(g, bx, by, bw2, 24, hudOn ? ACCENT : (hh ? EDGE_HOVER : EDGE), hudOn ? 0xFF143039 : 0xFF202437, 0xFF15171C);
         s(g, label, bx + 12, by + 8, hudOn ? TEXT : TEXT_SOFT);
         drawSwitch(g, bx + bw2 - 32 - 10, by + 4, hudOn ? 1f : 0f);
 
@@ -1520,7 +1554,7 @@ public class HellenicMenuScreen extends Screen {
                     return false;
                 }
                 WebModules.Def d = active.get(idx);
-                boolean onSwitch = x >= cx0 + cardW - 56;
+                boolean onSwitch = x >= cx0 + cardW - 56 && configs.containsKey(d.component());
                 if (button == 1 || (button == 0 && onSwitch)) {
                     quickToggle(d);
                     buildActive();
@@ -1567,9 +1601,9 @@ public class HellenicMenuScreen extends Screen {
 
         String kicker = "COSMETICS";
         int kw = twb(kicker) + 28;
-        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF2A1040);
-        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, MAG);
-        sb(g, kicker, ox + 20, oy + 10, MAG);
+        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF11333A);
+        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, ACCENT);
+        sb(g, kicker, ox + 20, oy + 10, ACCENT);
         drawSeq(g, seq("Capes", true), ox, oy + 32, TEXT, 1.9f);
 
         boolean noteOn = capeNote != null && System.currentTimeMillis() - capeNoteAt < 2500;
@@ -1594,13 +1628,13 @@ public class HellenicMenuScreen extends Screen {
                 boolean hover = in(mx, my, x, y, capeW, cardH) && in(mx, my, mainX, vy, mainW, vh);
 
                 if (on) {
-                    rpanel(g, x - 2, y - 2, capeW + 4, cardH + 4, 4f, 0x18D946EF);
-                    rpanel(g, x - 1, y - 1, capeW + 2, cardH + 2, 3.2f, 0x34D946EF);
+                    rpanel(g, x - 2, y - 2, capeW + 4, cardH + 4, 4f, 0x1812E4F6);
+                    rpanel(g, x - 1, y - 1, capeW + 2, cardH + 2, 3.2f, 0x3412E4F6);
                 }
                 gradPanel(g, x, y, capeW, cardH,
-                        on ? MAG : (hover ? EDGE_HOVER : EDGE),
-                        on ? 0xFF33105A : (hover ? 0xFF251442 : 0xFF1A0D30),
-                        on ? 0xFF1C0A36 : 0xFF120820);
+                        on ? ACCENT : (hover ? EDGE_HOVER : EDGE),
+                        on ? 0xFF143039 : (hover ? 0xFF2C3037 : 0xFF1E2026),
+                        on ? 0xFF101F28 : 0xFF15171C);
 
                 int iw = capeW - 28, ix = x + 14, iy = y + 10;
                 if (cape != null) {
@@ -1610,8 +1644,8 @@ public class HellenicMenuScreen extends Screen {
                     cur.blit(cape.texturePath(), X, Y, 16f, 16f,
                             r(ix + iw) - X, r(iy + capeImgH) - Y, 160, 256, 1024, 512, 0xFFFFFFFF);
                 } else {
-                    gradPanel(g, ix, iy, iw, capeImgH, on ? MAG_DK : EDGE, 0xFF140A22, 0xFF0D0717);
-                    icon(g, "close", ix + iw / 2 - 9, iy + capeImgH / 2 - 9, 18, on ? MAG : TEXT_FAINT);
+                    gradPanel(g, ix, iy, iw, capeImgH, on ? ACCENT_DK : EDGE, 0xFF191C2C, 0xFF121420);
+                    icon(g, "close", ix + iw / 2 - 9, iy + capeImgH / 2 - 9, 18, on ? ACCENT : TEXT_FAINT);
                 }
 
                 String name = cape == null ? "No cape" : cape.name();
@@ -1737,9 +1771,9 @@ public class HellenicMenuScreen extends Screen {
 
         String kicker = "GALLERY";
         int kw = twb(kicker) + 28;
-        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF2A1040);
-        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, MAG);
-        sb(g, kicker, ox + 20, oy + 10, MAG);
+        rpanel(g, ox, oy + 6, kw, 18, 3f, 0xFF11333A);
+        fill(g, ox + 9, oy + 13, ox + 14, oy + 18, ACCENT);
+        sb(g, kicker, ox + 20, oy + 10, ACCENT);
         drawSeq(g, seq("Screenshots", true), ox, oy + 32, TEXT, 1.9f);
 
         boolean noteOn = shotNote != null && System.currentTimeMillis() - shotNoteAt < 2500;
@@ -1748,7 +1782,7 @@ public class HellenicMenuScreen extends Screen {
         String folder = "Open folder";
         int bw2 = tw(folder) + 28, bx = ox + vw - bw2, by = oy + 36;
         boolean fh = in(mx, my, bx, by, bw2, 22) && in(mx, my, mainX, vy, mainW, vh);
-        gradPanel(g, bx, by, bw2, 22, fh ? MAG : EDGE, fh ? 0xFF3A1760 : 0xFF1B0D30, 0xFF120820);
+        gradPanel(g, bx, by, bw2, 22, fh ? ACCENT : EDGE, fh ? 0xFF393459 : 0xFF202437, 0xFF15171C);
         cs(g, folder, bx + bw2 / 2, by + 7, TEXT, false);
 
         if (shots.isEmpty()) {
@@ -1774,13 +1808,13 @@ public class HellenicMenuScreen extends Screen {
                     loadThumb(sh);
                 }
 
-                gradPanel(g, x, y, shotW, shotImgH + 22, hover ? MAG : EDGE, hover ? 0xFF251442 : 0xFF1A0D30, 0xFF120820);
+                gradPanel(g, x, y, shotW, shotImgH + 22, hover ? ACCENT : EDGE, hover ? 0xFF2C3037 : 0xFF1E2026, 0xFF15171C);
                 int ix = r(x) + bw + 1, iy = r(y) + bw + 1;
                 int iw = r(x + shotW) - r(x) - 2 * (bw + 1), ih = r(y + shotImgH) - r(y) - bw - 1;
                 if (sh.tex != null) {
                     cur.blit(sh.tex, ix, iy, 0f, 0f, iw, ih, sh.tw, sh.th, sh.tw, sh.th, 0xFFFFFFFF);
                 } else {
-                    cur.rect(ix, iy, ix + iw, iy + ih, 0xFF0F0818, 0xFF0F0818);
+                    cur.rect(ix, iy, ix + iw, iy + ih, 0xFF10121E, 0xFF10121E);
                     cs(g, sh.failed ? "Can't load" : "Loading...", x + shotW / 2, y + shotImgH / 2 - 4, TEXT_FAINT, false);
                 }
                 s(g, fit(sh.name, shotW - 14), x + 7, y + shotImgH + 6, hover ? TEXT : TEXT_SOFT);
@@ -1869,34 +1903,6 @@ public class HellenicMenuScreen extends Screen {
         super.removed();
     }
 
-    private boolean clickCards(int button, double x, double y) {
-        int step = CARD_H + GAP;
-        int r = (int) ((y - 4) / step);
-        double offY = (y - 4) - r * step;
-        if (offY >= CARD_H || y < 4) {
-            return false;
-        }
-        for (int c = 0; c < cols; c++) {
-            double cx0 = c * (cardW + GAP);
-            if (x >= cx0 && x < cx0 + cardW) {
-                int idx = r * cols + c;
-                if (idx < 0 || idx >= shown.size()) {
-                    return false;
-                }
-                WebModules.Def d = shown.get(idx);
-                boolean toggleable = statuses.containsKey(d.component());
-                boolean onSwitch = toggleable && x >= cx0 + cardW - 56;
-                if (button == 1 || (button == 0 && onSwitch)) {
-                    quickToggle(d);
-                } else if (button == 0) {
-                    activate(d);
-                }
-                return true;
-            }
-        }
-        return false;
-    }
-
     private void activate(WebModules.Def d) {
         if (!d.link().isEmpty()) {
             if (d.link().startsWith("local:")) {
@@ -1906,7 +1912,15 @@ public class HellenicMenuScreen extends Screen {
             }
             return;
         }
-        openModule(d, false);
+        if (view != View.HOME) {
+            category = lastCategory = 0;
+            lastSearch = search.value = "";
+            lastSelection = d.component();
+            goHome();
+            scroll = scrollTarget = Math.min(maxScroll(), shown.indexOf(d) * STEP);
+        } else {
+            openModule(d);
+        }
     }
 
     /** Flips the module's "enabled" switch through the same API the web panel uses. */
@@ -1914,11 +1928,7 @@ public class HellenicMenuScreen extends Screen {
         if (d.dangerous() || !d.link().isEmpty()) {
             return;
         }
-        ApiHandler handler = ApiHandler.current;
-        if (handler == null) {
-            return;
-        }
-        ApiBase a = handler.find(d.api().isEmpty() ? d.path() : d.api());
+        SimpleConfigApi<?> a = configs.get(d.component());
         if (a == null) {
             return;
         }
@@ -1938,41 +1948,55 @@ public class HellenicMenuScreen extends Screen {
         if (button != 0) {
             return false;
         }
-        int bw2 = tw("Open in web panel") + 36;
-        if (in(x, y, vw - bw2, 36, bw2, 22)) {
-            openWeb(current.path().isEmpty() ? "" : "#/" + current.path());
+        if (current == null || x < 0 || x >= detailW) return false;
+        if (in(x, y, 0, webY, detailW, 24)) {
+            if (!current.link().isEmpty()) activate(current);
+            else openWeb(current.path().isEmpty() ? "" : "#/" + current.path());
+            return true;
+        }
+        if (previewY >= 0 && in(x, y, 80, previewY + 166, detailW - 115, 26)) {
+            draggingPreview = true;
+            resizePreview(x);
             return true;
         }
         for (int i = 0; i < rows.size(); i++) {
-            Row r = rows.get(i);
-            if (r.kind == K_SECTION || r.kind == K_NOTE) {
-                continue;
-            }
-            if (in(x, y, 0, r.y, vw, 30)) {
-                if (r.kind == K_BOOL) {
-                    r.owner.addProperty(r.key, !r.owner.get(r.key).getAsBoolean());
-                    commit();
-                } else {
-                    startEdit(i);
-                }
-                return true;
-            }
+            Row row = rows.get(i);
+            if (!in(x, y, 0, row.y, detailW, 36)) continue;
+            if (row.kind == K_BOOL) {
+                row.owner.addProperty(row.key, !row.owner.get(row.key).getAsBoolean());
+                commit();
+            } else if (row.kind == K_VALUE) startEdit(i);
+            return true;
         }
         return false;
+    }
+
+    private void resizePreview(double x) {
+        previewPercent = Math.clamp(60 + Math.round(50 * (x - 88) / (detailW - 133)), 60, 110);
+        previewLabel = previewPercent + " %";
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
+        if (!draggingPreview) return false;
+        resizePreview(event.x() / us - detailX);
+        return true;
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        boolean dragging = draggingPreview;
+        draggingPreview = false;
+        return dragging;
     }
 
     private void goHome() {
         finishEdit(false);
         view = View.HOME;
-        current = null;
-        api = null;
-        json = null;
-        rows.clear();
-        pageMessage = null;
-        descLines = List.of();
         refreshStatuses();
+        float restore = lastScroll;
         rebuildList();
-        scroll = scrollTarget = Math.min(lastScroll, maxScroll());
+        scroll = scrollTarget = lastScroll = Math.min(restore, maxScroll());
     }
 
     private void openWeb(String suffix) {
@@ -1985,8 +2009,12 @@ public class HellenicMenuScreen extends Screen {
 
     @Override
     public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
-        scrollTarget -= (float) scrollY * 34f;
-        clampScroll();
+        if (view == View.HOME && x / us >= mainX + LIST_W) {
+            detailTarget = Math.clamp(detailTarget - (float) scrollY * 36, 0f, detailMax);
+        } else {
+            scrollTarget -= (float) scrollY * STEP;
+            clampScroll();
+        }
         return true;
     }
 
@@ -2007,6 +2035,7 @@ public class HellenicMenuScreen extends Screen {
     private void searchChanged(Field f) {
         if (f == search) {
             lastSearch = search.value;
+            lastSelection = "";
             rebuildList();
         }
     }
@@ -2039,6 +2068,7 @@ public class HellenicMenuScreen extends Screen {
             return true;
         }
         if (key == GLFW.GLFW_KEY_K && event.hasControlDown() && view == View.HOME) {
+            finishEdit(true);
             search.focused = true;
             return true;
         }

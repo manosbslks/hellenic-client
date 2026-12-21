@@ -21,6 +21,7 @@ public class SpearRange implements Module {
     private SpearRange() {
         Events.BeforeStartAttack.add(this::onBeforeStartAttack, 0);
         Events.AfterStartAttack.add(this::onAfterStartAttack, 0);
+        Events.AfterRenderWorld.add(SpearIndicator::render);
     }
 
     public void onBeforeStartAttack() {

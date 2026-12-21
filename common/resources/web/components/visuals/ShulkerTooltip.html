@@ -1,23 +1,18 @@
-<div class="module-main" v-if="config">
+<div class="module-main feature" v-if="config">
     <div class="description">
         <div>
-            Hover mouse cursor over shulker box in inventory to see shulker content.
+            <h2>Preview box contents</h2>
+            <p>Hover over a shulker box in your inventory. Hold <kbd>Ctrl</kbd> to keep the preview open while you inspect individual items.</p>
         </div>
-        <div>
-            Hold Ctrl while tooltip is active to lock tooltip in place.
-            After this you can hover mouse cursor over items in shulker box.
-        </div>
-        <div>
-            With "Show Original Tooltip" you will see both tooltips at the same time.
-        </div>
+        <img class="diagram" src="/assets/hellenicclient/textures/gui/shulker_preview.png" alt="Open shulker box">
     </div>
-
     <div class="module-sections">
         <div>
             <switch-checkbox v-model="config.enabled" @change="update()">Enabled</switch-checkbox>
         </div>
         <div>
-            <switch-checkbox v-model="config.showOriginal" @change="update()">Show Original Tooltip</switch-checkbox>
+            <switch-checkbox v-model="config.showOriginal" @change="update()">Show original tooltip</switch-checkbox>
+            <p>Keep the standard Minecraft tooltip alongside the preview.</p>
         </div>
     </div>
 </div>

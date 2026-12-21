@@ -135,7 +135,7 @@ tasks.withType(JavaCompile).configureEach {
 remapJar {
     afterEvaluate {
         // branded file name
-        archiveFileName = "HellenicClient-v12-fabric-${minecraft_version}.jar"
+        archiveFileName = "HellenicClient-v13-fabric-${minecraft_version}.jar"
     }
 }
 

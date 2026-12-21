@@ -19,6 +19,14 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.FormattedCharSequence;
 
+import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.vertex.VertexConsumer;
+import gr.hellenic.client.mixins.common.accessors.GuiGraphicsAccessor;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.client.gui.render.TextureSetup;
+import net.minecraft.client.gui.render.state.GuiElementRenderState;
+import org.joml.Matrix3x2f;
+
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -43,11 +51,14 @@ public class HudController {
     private static final Style STYLE_BOLD = Style.EMPTY.withFont(new FontDescription.Resource(Identifier.fromNamespaceAndPath("hellenicclient", "ui_bold")));
     private static final Identifier LOGO = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/logo.png");
 
-    private static final int COLOR_A = 0xE879F9;
-    private static final int COLOR_B = 0xA855F7;
-    private static final int COLOR_C = 0x818CF8;
+    private static final int CYAN = 0xFF18E3F3;
+    private static final int WHITE = 0xFFF9FAFF;
+    private static final int SURFACE = 0xDB0C0D13;
+    private static final int ROW = 15;
+    private static final int PAD = 9;
+    private static final Identifier GLYPHS = Identifier.fromNamespaceAndPath("hellenicclient", "textures/gui/graphite.png");
 
-    private record Entry(FormattedCharSequence text, int width, int color) {}
+    private record Entry(FormattedCharSequence text, int width) {}
 
     /** config field -> module key, resolved once so reflection never runs while playing. */
     private record Source(Field field, String key) {}
@@ -63,6 +74,8 @@ public class HudController {
     private List<Entry> entries = List.of();
     private FormattedCharSequence brand;
     private int brandWidth;
+    private FormattedCharSequence frameRate, heading;
+    private int lastFps = -1, fpsWidth, headingWidth;
     private boolean enabled = true;
     private int tickCounter;
 
@@ -134,6 +147,12 @@ public class HudController {
             resolveSources();
         }
 
+        int fps = mc.getFps();
+        if (lastFps != fps) {
+            lastFps = fps;
+            frameRate = text(fps + " FPS", STYLE_BOLD);
+            fpsWidth = mc.font.width(frameRate);
+        }
         Config config = ConfigStore.instance.getConfig();
         activeKeys.clear();
         for (Source src : sources) {
@@ -154,61 +173,94 @@ public class HudController {
         List<Entry> list = new ArrayList<>(activeKeys.size());
         for (String key : activeKeys) {
             FormattedCharSequence seq = Component.literal(defs.get(key).name()).withStyle(STYLE).getVisualOrderText();
-            list.add(new Entry(seq, font.width(seq), 0));
+            list.add(new Entry(seq, font.width(seq)));
         }
         list.sort(Comparator.comparingInt(Entry::width).reversed());
 
-        // colors depend on the position in the sorted list, so fix them once here instead of every frame
-        int n = list.size();
-        for (int i = 0; i < n; i++) {
-            Entry e = list.get(i);
-            list.set(i, new Entry(e.text(), e.width(), 0xFF000000 | gradient(n <= 1 ? 0f : (float) i / (n - 1))));
-        }
         entries = list;
+        heading = text("ACTIVE   /   " + list.size(), STYLE_BOLD);
+        headingWidth = font.width(heading);
+    }
+
+    private static FormattedCharSequence text(String value, Style style) {
+        return Component.literal(value).withStyle(style).getVisualOrderText();
+    }
+
+    // A single GUI submission for both panels, including their dividers and row indicators.
+    private record Backgrounds(int brandEnd, int separator, int left, int right, int count,
+                               Matrix3x2f pose, ScreenRectangle bounds) implements GuiElementRenderState {
+        @Override public RenderPipeline pipeline() { return RenderPipelines.GUI; }
+        @Override public TextureSetup textureSetup() { return TextureSetup.noTexture(); }
+        @Override public ScreenRectangle scissorArea() { return null; }
+
+        @Override
+        public void buildVertices(VertexConsumer vc) {
+            panel(vc, PAD, brandEnd, PAD + 26);
+            quad(vc, separator, PAD + 6, separator + 1, PAD + 20, 0x88545A68);
+            if (count == 0) return;
+            panel(vc, left, right, PAD + 27 + count * ROW);
+            quad(vc, left + 9, PAD + 19, right - 9, PAD + 20, 0x80565A67);
+            for (int i = 0; i < count; i++) {
+                int y = PAD + 29 + i * ROW;
+                quad(vc, left + 10, y, left + 13, y + 3, CYAN);
+            }
+        }
+
+        private void panel(VertexConsumer vc, int x, int end, int bottom) {
+            quad(vc, x + 3, PAD, end - 3, PAD + 1, SURFACE);
+            quad(vc, x + 1, PAD + 1, end - 1, PAD + 3, SURFACE);
+            quad(vc, x, PAD + 3, end, bottom - 3, SURFACE);
+            quad(vc, x + 1, bottom - 3, end - 1, bottom - 1, SURFACE);
+            quad(vc, x + 3, bottom - 1, end - 3, bottom, SURFACE);
+        }
+
+        private void quad(VertexConsumer vc, int x, int y, int end, int bottom, int color) {
+            vc.addVertexWith2DPose(pose, x, y).setColor(color);
+            vc.addVertexWith2DPose(pose, x, bottom).setColor(color);
+            vc.addVertexWith2DPose(pose, end, bottom).setColor(color);
+            vc.addVertexWith2DPose(pose, end, y).setColor(color);
+        }
     }
 
     private void render(RenderGuiEvent event) {
-        if (!enabled || mc.player == null || mc.options.hideGui || mc.screen != null) {
-            return;
-        }
-
+        if (!enabled || mc.player == null || mc.options.hideGui || mc.screen != null) return;
         GuiGraphics g = event.graphics();
         Font font = mc.font;
-        int screenW = g.guiWidth();
-
-        // watermark
         if (brand == null) {
-            brand = Component.literal("Hellenic Client").withStyle(STYLE_BOLD).getVisualOrderText();
+            brand = text("HELLENIC", STYLE_BOLD);
             brandWidth = font.width(brand);
         }
-        g.fill(4, 4, 4 + 18 + brandWidth + 8, 4 + 18, 0x90100820);
-        g.fill(4, 4, 6, 4 + 18, 0xFF000000 | COLOR_B);
-        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, 8, 5, 0f, 0f, 16, 16, 256, 256, 256, 256);
-        g.drawString(font, brand, 28, 9, 0xFF000000 | COLOR_A, false);
-
-        // module list
-        int rowH = font.lineHeight + 3;
-        int y = 4;
-        int right = screenW - 4;
-        for (Entry e : entries) {
-            int left = right - e.width() - 8;
-            g.fill(left, y, right, y + rowH, 0x90100820);
-            g.fill(right - 2, y, right, y + rowH, e.color());
-            g.drawString(font, e.text(), left + 4, y + 2, e.color(), false);
-            y += rowH;
+        if (frameRate == null) {
+            frameRate = text(mc.getFps() + " FPS", STYLE_BOLD);
+            fpsWidth = font.width(frameRate);
         }
 
-    }
+        // Stable relative size, independent of the vanilla hotbar scale.
+        float scale = Math.min(g.guiWidth() / 820f, g.guiHeight() / 460f);
+        int right = Math.round(g.guiWidth() / scale) - PAD;
+        int maxRows = Math.max(0, ((int) (g.guiHeight() / scale) - PAD - 82) / ROW);
+        int count = Math.min(entries.size(), maxRows);
+        int left = right - 30 - Math.max(headingWidth, count == 0 ? 0 : entries.getFirst().width());
+        int separator = PAD + 34 + brandWidth;
+        int brandEnd = separator + 32 + fpsWidth;
+        g.pose().pushMatrix();
+        g.pose().scale(scale, scale);
+        Matrix3x2f pose = new Matrix3x2f(g.pose());
+        ScreenRectangle bounds = new ScreenRectangle(PAD, PAD, (count == 0 ? brandEnd : right) - PAD,
+                27 + count * ROW).transformMaxBounds(pose);
+        ((GuiGraphicsAccessor) g).getGuiRenderState_CU()
+                .submitGuiElement(new Backgrounds(brandEnd, separator, left, right, count, pose, bounds));
 
-
-    /** t in 0..1 over pink -> violet -> indigo. */
-    private static int gradient(float t) {
-        int from = t < 0.5f ? COLOR_A : COLOR_B;
-        int to = t < 0.5f ? COLOR_B : COLOR_C;
-        float k = t < 0.5f ? t * 2f : (t - 0.5f) * 2f;
-        int r = (int) (((from >> 16) & 255) * (1 - k) + ((to >> 16) & 255) * k);
-        int gr = (int) (((from >> 8) & 255) * (1 - k) + ((to >> 8) & 255) * k);
-        int b = (int) ((from & 255) * (1 - k) + (to & 255) * k);
-        return (r << 16) | (gr << 8) | b;
+        g.blit(RenderPipelines.GUI_TEXTURED, LOGO, PAD + 4, PAD + 4, 0, 0, 18, 18, 256, 256, 256, 256);
+        g.drawString(font, brand, PAD + 26, PAD + 7, WHITE, false);
+        g.blit(RenderPipelines.GUI_TEXTURED, GLYPHS, separator + 6, PAD + 6, 512, 128, 14, 14, 128, 128, 1024, 512, CYAN);
+        g.drawString(font, frameRate, separator + 24, PAD + 7, CYAN, false);
+        if (count > 0) {
+            g.drawString(font, heading, left + 10, PAD + 4, CYAN, false);
+            for (int i = 0; i < count; i++) {
+                g.drawString(font, entries.get(i).text(), left + 19, PAD + 24 + i * ROW, WHITE, false);
+            }
+        }
+        g.pose().popMatrix();
     }
 }

@@ -1,20 +1,5 @@
 async function loadVue() {
-    try {
-        const vue = await import('https://cdn.jsdelivr.net/npm/vue@3.2.33/dist/vue.esm-browser.prod.js');
-        console.debug('Vue has been loaded from CDN.');
-        return vue;
-    } catch (error) {
-        console.warn('Failed to load Vue from CDN, falling back to local version.', error);
-        try {
-            const vue = await import('/local/vue.esm-browser.prod.js');
-            console.debug('Vue has been loaded from local server.')
-            return vue;
-        } catch (error) {
-            console.error('Failed to load Vue from local server.', error);
-            alert('Vue could not be loaded.');
-            throw new Error('Vue could not be loaded.');
-        }
-    }
+    return import('/vendor/vue.esm-browser.prod.js');
 }
 
 async function loadMonaco() {

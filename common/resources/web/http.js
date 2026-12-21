@@ -19,31 +19,20 @@ export async function getText(url) {
     return await response.text();
 }
 
-export async function post(url, body) {
-    let response = await fetch(url, {
-        method: 'POST',
-        body: JSON.stringify(body)
-    });
-    await throwIfFailed(response);
-    return await response.json();
+async function write(method, url, body) {
+    try {
+        const response = await fetch(url, { method, body: JSON.stringify(body) });
+        await throwIfFailed(response);
+        const result = await response.json();
+        window.dispatchEvent(new Event('hellenic-saved'));
+        return result;
+    } catch (error) {
+        window.dispatchEvent(new Event('hellenic-failed'));
+        throw error;
+    }
 }
 
-export async function put(url, body) {
-    let response = await fetch(url, {
-        method: 'PUT',
-        body: JSON.stringify(body)
-    });
-    await throwIfFailed(response);
-    return await response.json();
-}
-
-async function delete$(url, body) {
-    let response = await fetch(url, {
-        method: 'DELETE',
-        body: JSON.stringify(body)
-    });
-    await throwIfFailed(response);
-    return await response.json();
-}
-
-export { delete$ as delete }
+export const post = (url, body) => write('POST', url, body);
+export const put = (url, body) => write('PUT', url, body);
+const remove = (url, body) => write('DELETE', url, body);
+export { remove as delete }

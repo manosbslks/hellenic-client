@@ -1,26 +1,54 @@
-<div class="main">
-    <div class="hero">
-        <span class="kicker"><span class="kdot green"></span>{{ shown.Active ?? activeTotal }} modules active</span>
-        <h1>Control <span class="grad">Panel</span></h1>
-        <p>Every module in one place. <strong>Changes apply in game</strong> the moment you make them.</p>
-        <div class="stats spotlight">
-            <template v-for="(stat, index) in stats" :key="stat.lbl">
-                <div class="stat-div" v-if="index > 0"></div>
-                <div class="stat">
-                    <div class="stat-num" :class="{ grad: stat.grad }">{{ shown[stat.lbl] ?? stat.num }}</div>
-                    <div class="stat-lbl">{{ stat.lbl }}</div>
+<section class="library">
+    <div class="panorama">
+        <div class="environment">
+            <span>{{info.gameVersion?.replace(':','')}}</span>
+            <span>{{info.modLoaderVersion?.replace(':','')}}</span>
+        </div>
+        <h1>{{query.trim() ? 'Search results' : section.name}}</h1>
+        <div class="totals">
+            <span>{{results.length}} {{results.length===1?'entry':'entries'}}</span>
+            <span><i></i>{{results.filter(m=>statuses[m.component]).length}} active</span>
+            <span>{{info.modCount?.replace('Mods: ','')}} mods loaded</span>
+        </div>
+    </div>
+    <div class="collection-bar">
+        <h2>{{query.trim()?'Matching “'+query.trim()+'”':'Module library'}}</h2>
+        <label>Sort by
+            <select v-model="sort">
+                <option value="active">Active first</option>
+                <option value="alpha">Name A–Z</option>
+                <option value="group">Category</option>
+            </select>
+        </label>
+    </div>
+    <div class="collection">
+        <article v-for="m in results" :key="m.component" :class="{running:statuses[m.component]}">
+            <component :is="m.path?'a':'button'" class="module-row" :href="m.path?'#/'+m.path:null"
+                @click="m.onClick?.()" :title="m.component==='SpearRange'?'Reach indicator and spear switching':meta[m.component]?.desc">
+                <div class="module-head">
+                    <div class="module-icon" :class="m.group">
+                        <i v-if="symbol(m)" :style="symbol(m)"></i>
+                        <svg v-else viewBox="0 0 24 24"><path :d="groups.find(g=>g.id===m.group).icon"/></svg>
+                    </div>
+                    <div>
+                        <strong :class="{warning:m.dangerous}">{{m.name}}</strong>
+                        <small>{{groupName(m.group)}}</small>
+                    </div>
                 </div>
-            </template>
-        </div>
+                <div class="module-foot">
+                    <span v-if="m.component in statuses"><i></i>{{m.component==='SpearRange'?'Auto switch · ':''}}{{statuses[m.component]?'Active':'Inactive'}}</span>
+                    <span v-else>{{m.path?'Settings':'Documentation'}}</span>
+                    <svg viewBox="0 0 24 24"><path :d="m.path?'m9 6 6 6-6 6':'M6 18 18 6 M6 6h12v12'"/></svg>
+                </div>
+            </component>
+            <button class="star" :aria-label="'Favorite '+m.name" :aria-pressed="saved.includes(m.component)" @click="favorite(m)">
+                <svg viewBox="0 0 24 24"><path :d="groups[2].icon"/></svg>
+            </button>
+        </article>
     </div>
-    <div class="modules">
-        <div class="module-group spotlight" v-for="(group, groupIndex) in groups" :key="group.key" :style="{ '--g': groupIndex }">
-            <div class="module-group-header">
-                <span class="group-ico" aria-hidden="true">{{ group.icon }}</span>
-                <span class="group-name">{{ group.name }}</span>
-                <span class="on-count" v-if="onCount(group.modules)" :title="onCount(group.modules) + ' active'">{{ onCount(group.modules) }}</span>
-            </div>
-            <module-button v-for="(module, key, index) in group.modules" :module="module" :statuses="statuses" :filtered="filtered" :style="{ '--i': index }"></module-button>
-        </div>
+    <div v-if="!results.length" class="empty">
+        <h2>{{query.trim()?'No matching modules':section.id==='favorites'?'No favorites yet':'No active modules'}}</h2>
+        <p v-if="section.id==='favorites'">Select the star on a module to keep it here.</p>
+        <a href="#/" @click="reset">Browse all modules</a>
     </div>
-</div>
+</section>
