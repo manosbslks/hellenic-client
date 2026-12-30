@@ -1,8 +1,6 @@
 package gr.hellenic.client.modules.esp;
 
 import com.google.common.collect.Lists;
-import com.mojang.datafixers.util.Pair;
-import gr.hellenic.client.collections.LinesIterable;
 import gr.hellenic.client.common.Events;
 import gr.hellenic.client.configs.ConfigStore;
 import gr.hellenic.client.configs.ProjectilePathConfig;
@@ -39,12 +37,13 @@ public class ProjectilePath {
             new BowItemEntry(),
             new CrossbowItemEntry(),
             new TridentItemEntry());
-    private final Map<Integer, LinkedList<TraceRecord>> traces = new HashMap<>();
+    private final Map<Integer, ArrayDeque<TraceRecord>> traces = new HashMap<>();
 
     // TODO: highlight block?
 
     private ProjectilePath() {
         Events.AfterRenderWorld.add(this::render);
+        Events.LevelUnload.add(traces::clear);
     }
 
     private void render(RenderWorldLastEvent event) {
@@ -61,11 +60,7 @@ public class ProjectilePath {
             long time = System.nanoTime();
             for (Entity entity : mc.level.entitiesForRendering()) {
                 if (entity instanceof Projectile) {
-                    if (!traces.containsKey(entity.getId())) {
-                        traces.put(entity.getId(), new LinkedList<>());
-                    }
-
-                    LinkedList<TraceRecord> list = traces.get(entity.getId());
+                    var list = traces.computeIfAbsent(entity.getId(), id -> new ArrayDeque<>());
                     Vec3 position = entity.getPosition(event.getTickDelta());
                     if (list.size() == 0) {
                         list.addFirst(new TraceRecord(position, time));
@@ -81,10 +76,10 @@ public class ProjectilePath {
                 }
             }
 
-            Iterator<Map.Entry<Integer, LinkedList<TraceRecord>>> iterator = traces.entrySet().iterator();
+            Iterator<Map.Entry<Integer, ArrayDeque<TraceRecord>>> iterator = traces.entrySet().iterator();
             while (iterator.hasNext()) {
-                Map.Entry<Integer, LinkedList<TraceRecord>> entry = iterator.next();
-                LinkedList<TraceRecord> list = entry.getValue();
+                Map.Entry<Integer, ArrayDeque<TraceRecord>> entry = iterator.next();
+                ArrayDeque<TraceRecord> list = entry.getValue();
                 while (list.size() > 0 && list.getLast().time + config.tracesDuration * 1000000000L < time) {
                     list.removeLast();
                 }
@@ -98,14 +93,15 @@ public class ProjectilePath {
             LineRenderer renderer = RenderUtilities.instance.getLineRenderer();
             renderer.begin(event, true);
 
-            for (List<TraceRecord> list : traces.values()) {
+            for (var list : traces.values()) {
                 if (list.size() < 2) {
                     continue;
                 }
 
-                for (Pair<TraceRecord, TraceRecord> pair : new LinesIterable<>(list)) {
-                    TraceRecord r1 = pair.getFirst();
-                    TraceRecord r2 = pair.getSecond();
+                var points = list.iterator();
+                TraceRecord r1 = points.next();
+                while (points.hasNext()) {
+                    TraceRecord r2 = points.next();
                     long remain1 = r1.time + config.tracesDuration * 1000000000L - time;
                     float alpha1 = Math.min(1f, remain1 / 1e9f / config.fadeDuration);
                     long remain2 = r2.time + config.tracesDuration * 1000000000L - time;
@@ -115,10 +111,13 @@ public class ProjectilePath {
                             0.5f, 1f, 0.5f, alpha1,
                             r2.position.x, r2.position.y, r2.position.z,
                             0.5f, 1f, 0.5f, alpha2);
+                    r1 = r2;
                 }
             }
 
             renderer.end();
+        } else if (!traces.isEmpty()) {
+            traces.clear();
         }
 
         ThrowableItemEntry entry = null;
@@ -160,32 +159,9 @@ public class ProjectilePath {
                 .scale(entry.getSpeed())
                 .add(ServerBehavior.predictPlayerKnownMovement());
 
-        /*final double deviationBase = 0.0172275D;
-        double dev = deviationBase * entry.getDeviation();
-        List<Vec3> deviations = new ArrayList<>(8);
-        deviations.add(movement.add(dev, dev, dev));
-        deviations.add(movement.subtract(dev, dev, dev));
-        deviations.add(movement.add(dev, dev, 0));
-        deviations.add(movement.subtract(dev, dev, 0));
-        deviations.add(movement.add(dev, 0, dev));
-        deviations.add(movement.subtract(dev, 0, dev));
-        deviations.add(movement.add(0, dev, dev));
-        deviations.add(movement.subtract(0, dev, dev));*/
-
-        /*Vec3 vec = mc.player.getDeltaMovement();
-        movement = movement.add(vec.x, mc.player.isOnGround() ? 0.0D : vec.y, vec.z);*/
-
         LineRenderer renderer = RenderUtilities.instance.getLineRenderer();
         renderer.begin(event, true);
-
-        List<Vec3> mainPath = calculatePath(entry, from, movement, shift);
-        drawPath(mainPath, renderer);
-
-        /*for (Vec3 devSpeed : deviations) {
-            List<Vec3> devPath = calculatePath(entry, from, devSpeed, shift, view);
-            drawPath(devPath, buffer, Color.LIGHT_GRAY.getRGB());
-        }*/
-
+        drawPath(entry, from, movement, shift, renderer);
         renderer.end();
     }
 
@@ -193,21 +169,25 @@ public class ProjectilePath {
         return ConfigStore.instance.getConfig().projectilePathConfig;
     }
 
-    private List<Vec3> calculatePath(ThrowableItemEntry entry, Vec3 from, Vec3 speed, Vec3 shift) {
-        List<Vec3> list = new ArrayList<>(100);
+    // Emit the same 100 samples without allocating a list and intermediate vectors per frame.
+    private void drawPath(ThrowableItemEntry entry, Vec3 from, Vec3 speed, Vec3 shift, LineRenderer renderer) {
+        double x = from.x, y = from.y, z = from.z;
+        double vx = speed.x, vy = speed.y, vz = speed.z;
+        double drag = entry.getResistance(), gravity = entry.getGravity();
+        double px = 0, py = 0, pz = 0;
         for (int i = 0; i < 100; i++) {
-            list.add(from.add(shift.scale(getShiftFactor(i))));
-            from = from.add(speed);
-            speed = speed.scale(entry.getResistance()).add(0, -entry.getGravity(), 0);
-        }
-        return list;
-    }
-
-    private void drawPath(List<Vec3> path, LineRenderer renderer) {
-        for (int i = 0; i < path.size() - 1; i++) {
-            Vec3 point1 = path.get(i);
-            Vec3 point2 = path.get(i + 1);
-            renderer.line(point1.x, point1.y, point1.z, point2.x, point2.y, point2.z, 1f, 1f, 1f, 1f);
+            double k = getShiftFactor(i);
+            double nx = x + shift.x * k, ny = y + shift.y * k, nz = z + shift.z * k;
+            if (i > 0) renderer.line(px, py, pz, nx, ny, nz, 1f, 1f, 1f, 1f);
+            px = nx;
+            py = ny;
+            pz = nz;
+            x += vx;
+            y += vy;
+            z += vz;
+            vx *= drag;
+            vy = vy * drag - gravity;
+            vz *= drag;
         }
     }
 

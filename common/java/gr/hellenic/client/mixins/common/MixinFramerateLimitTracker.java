@@ -15,8 +15,10 @@ public abstract class MixinFramerateLimitTracker {
     @Inject(at = @At("RETURN"), method = "getFramerateLimit", cancellable = true)
     private void onGetFramerateLimit(CallbackInfoReturnable<Integer> info) {
         PerformanceConfig config = ConfigStore.instance.getConfig().performanceConfig;
-        if (config.limitBackgroundWindowFps && !Minecraft.getInstance().isWindowActive()) {
-            info.setReturnValue(config.backgroundWindowFps);
+        if ((config.boost || config.limitBackgroundWindowFps) && !Minecraft.getInstance().isWindowActive()) {
+            int cap = config.limitBackgroundWindowFps ? config.backgroundWindowFps : 30;
+            if (config.boost) cap = Math.min(30, Math.min(cap, info.getReturnValue()));
+            info.setReturnValue(cap);
         }
     }
 }

@@ -61,7 +61,7 @@ public class EntityEsp implements Module {
     }
 
     public EntityRenderParameters getEntityRenderParameters(Entity entity) {
-        if (mc.player == null || !EspGlobal.enabled) {
+        if (!enabled || mc.player == null || !EspGlobal.enabled) {
             return EntityRenderParameters.EMPTY;
         }
 
@@ -200,9 +200,22 @@ public class EntityEsp implements Module {
         assert mc.level != null && mc.player != null;
 
         if (!enabled || !EspGlobal.enabled) {
+            overlayVertexConsumers.clear();
+            outlineVertexConsumers.clear();
             return;
         }
 
+        ImmutableList<EntityEspConfig> list = ConfigStore.instance.getConfig().entities.configs;
+        boolean lines = list.indexOf(c -> c.enabled && (c.drawOutline || c.drawTracers)) >= 0;
+        if (!lines && overlayVertexConsumers.isEmpty() && outlineVertexConsumers.isEmpty()) return;
+
+        MainFrameBuffer.bind();
+        if (lines) drawLines(event, list);
+        if (!overlayVertexConsumers.isEmpty()) drawOverlays(event);
+        if (!outlineVertexConsumers.isEmpty()) drawOutlines(event);
+    }
+
+    private void drawLines(RenderWorldLastEvent event, ImmutableList<EntityEspConfig> list) {
         float partialTicks = event.getTickDelta();
 
         Vec3 playerPos = event.getPlayerPos();
@@ -215,15 +228,12 @@ public class EntityEsp implements Module {
         double tracerY = tracerCenter.y;
         double tracerZ = tracerCenter.z;
 
-        MainFrameBuffer.bind();
-
         LineRenderer lineRenderer = RenderUtilities.instance.getLineRenderer();
         ThickLineRenderer thickLineRenderer = RenderUtilities.instance.getThickLineRenderer();
 
         lineRenderer.begin(event, false);
         thickLineRenderer.begin(event, false);
 
-        ImmutableList<EntityEspConfig> list = ConfigStore.instance.getConfig().entities.configs;
         for (Entity entity : mc.level.entitiesForRendering()) {
             if (entity instanceof LocalPlayer) {
                 continue;
@@ -238,11 +248,16 @@ public class EntityEsp implements Module {
             double dz = entity.getZ() - playerZ;
             double distanceSqr = dx * dx + dy * dy + dz * dz;
 
-            EntityEspConfig config = list.stream().filter(c ->
-                    c.enabled &&
-                    c.drawOutline &&
-                    c.isValidEntity(entity) &&
-                    distanceSqr < c.getOutlineMaxDistanceSqr()).findFirst().orElse(null);
+            // Outline and tracer follow independent first-match priorities.
+            EntityEspConfig config = null;
+            EntityEspConfig tracer = null;
+            for (int i = 0; i < list.size(); i++) {
+                EntityEspConfig c = list.get(i);
+                if (!c.enabled || (!c.drawOutline && !c.drawTracers) || !c.isValidEntity(entity)) continue;
+                if (config == null && c.drawOutline && distanceSqr < c.getOutlineMaxDistanceSqr()) config = c;
+                if (tracer == null && c.drawTracers && distanceSqr < c.getTracerMaxDistanceSqr()) tracer = c;
+                if (config != null && tracer != null) break;
+            }
 
             if (config != null && !isCollisionBoxDisabledFromScript(config, entity)) {
                 Vec3 pos = entity.getPosition(partialTicks);
@@ -268,11 +283,7 @@ public class EntityEsp implements Module {
                 }
             }
 
-            config = list.stream().filter(c ->
-                    c.enabled &&
-                            c.drawTracers &&
-                            c.clazz.isInstance(entity) &&
-                            distanceSqr < c.getTracerMaxDistanceSqr()).findFirst().orElse(null);
+            config = tracer;
 
             if (config != null && !isTracerDisabledFromScript(config, entity)) {
                 Integer colorOverrideBoxed = getTracerColorOverride(config, entity);
@@ -304,8 +315,6 @@ public class EntityEsp implements Module {
         lineRenderer.end();
         thickLineRenderer.end();
 
-        drawOverlays(event);
-        drawOutlines(event);
     }
 
     private void drawOverlays(RenderWorldLastEvent event) {

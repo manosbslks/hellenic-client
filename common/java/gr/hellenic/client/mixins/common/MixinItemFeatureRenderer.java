@@ -46,7 +46,7 @@ public abstract class MixinItemFeatureRenderer {
 
         ParametrizedSubmit extension = (ParametrizedSubmit) (Object) submission;
         EntityEsp.EntityRenderParameters parameters = extension.getParameters_CU();
-        if (parameters == null) {
+        if (parameters == null || parameters == EntityEsp.EntityRenderParameters.EMPTY) {
             return;
         }
 

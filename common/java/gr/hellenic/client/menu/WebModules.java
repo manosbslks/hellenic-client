@@ -94,6 +94,7 @@ public final class WebModules {
             new Def("scripting", "LLM API.txt", "LLM-API", "", "", "local:/llm/hellenicclient-api.txt", false),
             new Def("scripting", "Language Docs", "LanguageDocs", "", "", "external:https://github.com/Zergatul/java-scripting-language", false),
             new Def("utility", "Core Config", "Core", "core", "core", "", false),
+            new Def("utility", "Pearl Catch Optimizer", "PearlCatchOptimizer", "pearl-catch-optimizer", "pearl-catch-optimizer", "", false),
             new Def("utility", "Profiles", "Profiles", "profiles", "profiles", "", false),
             new Def("utility", "User Name", "UserName", "user-name", "user-name", "", false),
             new Def("utility", "Container Summary", "ContainerSummary", "container-summary", "container-summary", "", false),

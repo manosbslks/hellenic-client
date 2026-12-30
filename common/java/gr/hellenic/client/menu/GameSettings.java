@@ -108,11 +108,25 @@ final class GameSettings extends SettingsScreen {
                 worlds.actions(id, data, apply);
                 if (id.equals("AutoCrop")) {
                     var crop = gr.hellenic.client.modules.automation.AutoCrop.instance;
-                    info("Stand at opposite corners of a flat farm, then set A and B. Include walking paths. Max 64 x 64.");
+                    var names = crop.savedFarms();
+                    row("Saved farms (" + names.size() + ")", crop.activeFarm(), () -> page("Saved farms", () -> {
+                        info("Farms for this world and dimension. Load a farm, then enable Auto Crop.");
+                        for (String name : crop.savedFarms()) {
+                            row(name, "Load", () -> { crop.loadFarm(name); back(); });
+                            row("Delete " + name, "Delete", RED, () -> confirm("Delete " + name + "?", () -> crop.deleteFarm(name)));
+                        }
+                    }));
+                    row("Save farm as", "+", () -> edit("Farm name", "", crop::saveFarm));
+                    fields(data, apply, Set.of());
+                    info("Server Auto Pickup skips drops. Enable only if the server collects them.");
+                    info("Set A and B on a flat farm. Set A starts a new selection.");
                     row("Set A here", crop.corner(true), () -> { crop.select(true); refresh(); });
                     row("Set B here", crop.corner(false), () -> { crop.select(false); refresh(); });
                     row("Clear area", "Reset", () -> { crop.clear(); refresh(); });
-                    info("Cuts the middle of 3-high sugar cane. Pauses when full. Area resets on world change.");
+                    info("Stand inside the farm and look at a chest. Only sugar cane moves, including hotbar stacks.");
+                    row("Set chest", crop.chestLabel(), () -> { crop.selectChest(); refresh(); });
+                    row("Clear chest", "Reset", () -> { crop.clearChest(); refresh(); });
+                    info("Save once. Chest and settings edits are saved for the selected farm.");
                 }
                 if (id.equals("KillAura")) {
                     row("Attack priorities", "Manage >", () -> rules.priorities(data, apply));
@@ -121,7 +135,7 @@ final class GameSettings extends SettingsScreen {
                 }
                 if (id.equals("ExplorationMiniMap")) optional(data, "scanFromY", apply);
                 if (id.equals("Core")) info("Advanced scripting grants scripts access to files, commands and the network. Only use scripts you trust.");
-                fields(data, apply, Set.of("code", "priorities", "customEntries", "maxHorizontalAngle",
+                if (!id.equals("AutoCrop")) fields(data, apply, Set.of("code", "priorities", "customEntries", "maxHorizontalAngle",
                         "maxVerticalAngle", "scanFromY", "port", "entries", "cape"));
             }
         }

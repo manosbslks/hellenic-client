@@ -45,6 +45,10 @@ public class EntityTitle implements FontBackendHolder {
     private final Minecraft mc = Minecraft.getInstance();
     private final ArrayList<StylizedTextChunk> buffer = new ArrayList<>();
     private final StringBuilder builder = new StringBuilder();
+    private final java.util.Map<Component, StylizedText> names = new java.util.HashMap<>();
+    private final java.util.Map<String, StylizedText> rawNames = new java.util.HashMap<>();
+    private long expireNames;
+    private final Vector4f projected = new Vector4f();
 
     private final LoadingCache<UUID, Optional<String>> usernameCache = CacheBuilder
             .newBuilder()
@@ -109,6 +113,8 @@ public class EntityTitle implements FontBackendHolder {
         }
 
         ImmutableList<EntityEspConfig> entityConfigs = ConfigStore.instance.getConfig().entities.configs;
+        // Both live and disconnected labels require an active title rule.
+        if (entityConfigs.indexOf(c -> c.enabled && c.drawTitles) < 0) return;
 
         Vec3 view = event.getCamera().position();
         for (Entity entity : mc.level.entitiesForRendering()) {
@@ -199,7 +205,7 @@ public class EntityTitle implements FontBackendHolder {
                 enchantmentFontBackendFuture = null;
             }
         }
-        if (titleFontRenderer == null) {
+        if (titleFontRenderer == null || entities.isEmpty()) {
             return;
         }
 
@@ -217,8 +223,15 @@ public class EntityTitle implements FontBackendHolder {
         List<ItemStack> items = new ArrayList<>();
         List<List<EnchantmentEntry>> enchantments = new ArrayList<>();
 
+        boolean boost = gr.hellenic.client.controllers.FpsBoost.active();
+        long now = System.nanoTime();
+        if (!boost || now - expireNames >= 0) {
+            if (!names.isEmpty()) names.clear();
+            if (!rawNames.isEmpty()) rawNames.clear();
+            expireNames = now + 1_000_000_000L;
+        }
         for (EntityEntry entry : entities) {
-            Vector4f v1 = event.getWorldPoseMatrix().transform(new Vector4f((float)entry.position.x, (float)entry.position.y, (float)entry.position.z, 1));
+            Vector4f v1 = event.getWorldPoseMatrix().transform(projected.set((float)entry.position.x, (float)entry.position.y, (float)entry.position.z, 1));
             Vector4f v2 = event.getWorldProjectionMatrix().transform(v1);
             if (v2.z <= 0) {
                 continue; // behind
@@ -227,6 +240,7 @@ public class EntityTitle implements FontBackendHolder {
             int xc = Math.round(v2.x / v2.w * halfScrWidth);
             int yc = Math.round(-v2.y / v2.w * halfScrHeight);
 
+            if (boost && (Math.abs(xc) > halfScrWidth + 512 || Math.abs(yc) > halfScrHeight + 256)) continue;
             StylizedText text = getEntityText(config, entry);
             FlexColumnElement flex = new FlexColumnElement().setGap(context.getScale());
 
@@ -347,12 +361,15 @@ public class EntityTitle implements FontBackendHolder {
         }
 
         StylizedText text = null;
+        boolean cache = gr.hellenic.client.controllers.FpsBoost.active();
         if (component != null) {
             if (entry.useRaw) {
                 String value = component.getString();
                 if (!value.isEmpty()) {
-                    text = StylizedText.of(value);
+                    text = cache && rawNames.size() < 512 ? rawNames.computeIfAbsent(value, StylizedText::of) : StylizedText.of(value);
                 }
+            } else if (cache && names.containsKey(component)) {
+                text = names.get(component);
             } else {
                 buffer.clear();
                 builder.delete(0, builder.length());
@@ -376,10 +393,17 @@ public class EntityTitle implements FontBackendHolder {
                 if (!buffer.isEmpty()) {
                     text = new StylizedText();
                     text.chunks.addAll(buffer);
+                    if (cache && names.size() < 512) names.put(component.copy(), text);
                 }
             }
         }
 
+        // The cached base must never accumulate health or disconnected-player suffixes.
+        if (cache && text != null && (entry.showHp || entry.suffix != null)) {
+            StylizedText copy = new StylizedText();
+            copy.append(text);
+            text = copy;
+        }
         if (entry.showHp && entry.entityLike.hasHealth()) {
             if (text == null) {
                 text = new StylizedText();

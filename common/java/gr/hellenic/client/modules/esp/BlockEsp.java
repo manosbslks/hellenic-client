@@ -55,6 +55,8 @@ public class BlockEsp {
             return;
         }
 
+        var configs = ConfigStore.instance.getConfig().blocks.getBlockConfigs();
+        if (customEntries.isEmpty() && configs.indexOf(c -> c.enabled) < 0) return;
         MainFrameBuffer.bind();
 
         if (!customEntries.isEmpty()) {
@@ -91,7 +93,10 @@ public class BlockEsp {
         GroupThickLineRenderer thickLineRenderer = RenderUtilities.instance.getGroupThickLineRenderer();
         BlockOverlayRenderer overlayRenderer = RenderUtilities.instance.getBlockOverlayRenderer();
 
-        for (BlockEspConfig config : ConfigStore.instance.getConfig().blocks.getBlockConfigs()) {
+        var clip = gr.hellenic.client.controllers.FpsBoost.active()
+                ? new org.joml.FrustumIntersection(event.getMvp()) : null;
+        Vec3 eye = event.getCamera().position();
+        for (BlockEspConfig config : configs) {
             if (!config.enabled) {
                 continue;
             }
@@ -144,6 +149,12 @@ public class BlockEsp {
                     double dz = pos.getZ() - playerZ;
                     double distanceSqr = dx * dx + dy * dy + dz * dz;
 
+                    // Off-screen blocks may still have a visible tracer.
+                    if (clip != null && !clip.testSphere((float)(pos.getX() + 0.5 - eye.x),
+                            (float)(pos.getY() + 0.5 - eye.y), (float)(pos.getZ() + 0.5 - eye.z), 1.1f)) {
+                        if (config.drawTracers && distanceSqr < tracerMaxDistanceSqr) tracerList.add(pos);
+                        continue;
+                    }
                     if (config.drawOutline && distanceSqr < outlineMaxDistanceSqr) {
                         bbList.add(pos);
                     }

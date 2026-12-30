@@ -1,9 +1,14 @@
 <div class="module-main" v-if="config">
     <div class="description">
         Set both corners in the game's Auto Crop settings. Include walking paths on the same level.
-        Harvests the top two blocks of three-high sugar cane and pauses when inventory is full.
+        Set an optional chest in-game to deposit sugar cane stacks from inventory and hotbar
+        when full. Without a chest, harvesting pauses.
     </div>
     <div class="module-sections">
         <switch-checkbox v-model="config.enabled" @change="update()">Enabled</switch-checkbox>
+        <switch-checkbox v-model="config.serverAutoPickup" @change="update()">Server Auto Pickup</switch-checkbox>
+        <div>Skip dropped items when the server collects them. Manage saved farms in All settings.</div>
+        <switch-checkbox v-model="config.smoothCamera" @change="update()">Smooth first-person camera</switch-checkbox>
+        <switch-checkbox v-model="config.soundNotifications" @change="update()">Sound notifications</switch-checkbox>
     </div>
 </div>

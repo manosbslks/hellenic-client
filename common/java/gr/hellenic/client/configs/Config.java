@@ -6,6 +6,8 @@ public class Config {
     public FullBrightConfig fullBrightConfig = new FullBrightConfig();
     public AutoFishConfig autoFishConfig = new AutoFishConfig();
     public AutoCropConfig autoCropConfig = new AutoCropConfig();
+    public PearlCatchOptimizerConfig pearlCatchOptimizerConfig = new PearlCatchOptimizerConfig();
+    public java.util.concurrent.CopyOnWriteArrayList<SavedFarm> savedFarms = new java.util.concurrent.CopyOnWriteArrayList<>();
     public ArmorOverlayConfig armorOverlayConfig = new ArmorOverlayConfig();
     public BlocksConfig blocks = new BlocksConfig();
     public EntitiesConfig entities = new EntitiesConfig();

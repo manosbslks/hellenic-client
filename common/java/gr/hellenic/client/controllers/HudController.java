@@ -116,13 +116,13 @@ public class HudController {
         }
     }
 
-    /** Every 10 ticks: boolean checks only; the list is rebuilt just when the enabled set changed. */
+    /** Reuse the active module list for up to one second in boost mode. */
     private void onTick() {
         if (!visible() || !ConfigStore.instance.getConfig().hudConfig.showModules) {
-            tickCounter = 10;
+            tickCounter = 20;
             return;
         }
-        if (++tickCounter < 10) {
+        if (++tickCounter < (FpsBoost.active() ? 20 : 10)) {
             return;
         }
         tickCounter = 0;

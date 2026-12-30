@@ -92,6 +92,18 @@ public class ApiHandler implements HttpHandler {
         apis.add(new GeneralInformationApi());
         apis.add(new CommitsApi());
 
+        apis.add(new SimpleConfigApi<>("pearl-catch-optimizer", PearlCatchOptimizerConfig.class) {
+            @Override
+            protected PearlCatchOptimizerConfig getConfig() {
+                return ConfigStore.instance.getConfig().pearlCatchOptimizerConfig;
+            }
+
+            @Override
+            protected void setConfig(PearlCatchOptimizerConfig config) {
+                ConfigStore.instance.getConfig().pearlCatchOptimizerConfig = config;
+            }
+        });
+
         apis.add(new SimpleConfigApi<>("full-bright", FullBrightConfig.class) {
             @Override
             protected FullBrightConfig getConfig() {

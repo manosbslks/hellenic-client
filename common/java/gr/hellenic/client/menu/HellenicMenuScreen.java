@@ -9,6 +9,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import gr.hellenic.client.configs.ConfigStore;
 import gr.hellenic.client.configs.HellenicCapeConfig;
 import gr.hellenic.client.controllers.HudController;
+import gr.hellenic.client.controllers.FpsBoost;
 import gr.hellenic.client.mixins.common.accessors.GuiGraphicsAccessor;
 import gr.hellenic.client.modules.visuals.HellenicCape;
 import gr.hellenic.client.webui.ApiBase;
@@ -86,11 +87,11 @@ public class HellenicMenuScreen extends Screen {
     private static final Map<String, Identifier> ICONS = new HashMap<>();
 
     private static final int SIDEBAR_W = 58, TOP_H = 43, LIST_W = 360, LIST_TOP = 32, STEP = 39;
-    private static final int NAV_STEP = 26, NAV_TOP = 7;
+    private static final int NAV_STEP = 24, NAV_TOP = 5;
     private static final String[] NAV = {"All modules", "Automation", "ESP", "Hacks", "Visuals", "Scripting",
-            "Utility", "Active modules", "Favorites", "Screenshots", "Capes", "Credits", "Close"};
+            "Utility", "Active modules", "Favorites", "Screenshots", "Capes", "Credits", "FPS Boost", "Close"};
     private static final String[] NAV_ICONS = {"all", "automation", "esp", "hacks", "visuals", "scripting",
-            null, null, null, null, "cape", "info", "close"};
+            null, null, null, null, "cape", "info", null, "close"};
 
     // remembered between openings
     private static String lastSearch = "";
@@ -99,7 +100,7 @@ public class HellenicMenuScreen extends Screen {
     private static float lastScroll = 0;
     private static Map<String, Meta> metaCache;
 
-    private enum View { HOME, CREDITS, SHOTS, ACTIVE, CAPES }
+    private enum View { HOME, CREDITS, SHOTS, ACTIVE, CAPES, BOOST }
 
     // ---- capes tab ----
     private static final int CAPE_TOP = 100;
@@ -771,6 +772,9 @@ public class HellenicMenuScreen extends Screen {
             renderActive(g, mx, my);
         } else if (view == View.CAPES) {
             renderCapes(g, mx, my);
+        } else if (view == View.BOOST) {
+            FpsBoost.sample(now);
+            renderBoost(g, mx, my);
         }
         cur = overlay;
         renderScrollbar(g);
@@ -816,6 +820,7 @@ public class HellenicMenuScreen extends Screen {
             case SHOTS -> 9;
             case CAPES -> 10;
             case CREDITS -> 11;
+            case BOOST -> 12;
         };
         for (int i = 0; i < NAV.length; i++) {
             int y = vy + NAV_TOP + i * NAV_STEP;
@@ -824,7 +829,9 @@ public class HellenicMenuScreen extends Screen {
                 if (i == selected) fill(g, px + 8, y + 1, px + 10, y + 24, ACCENT);
             }
             int tint = i == selected ? ACCENT : (navHover == i ? TEXT : TEXT_SOFT);
-            if (NAV_ICONS[i] == null) {
+            if (i == 12) {
+                sb(g, "FPS", px + (SIDEBAR_W - twb("FPS")) / 2, y + 7, tint);
+            } else if (NAV_ICONS[i] == null) {
                 glyph(i == 6 ? 13 : i == 7 ? 10 : i == 8 ? 17 : 11, px + 22, y + 5, 14, tint);
             } else {
                 icon(g, NAV_ICONS[i], px + 22, y + 5, 14, tint);
@@ -835,7 +842,7 @@ public class HellenicMenuScreen extends Screen {
     private void renderTopBar(GuiGraphics g, int mx, int my) {
         logo(g, px + 13, py + 7, 28);
         drawSeq(g, seq("HELLENIC", true), px + 49, py + 12, TEXT, 1.52f);
-        drawSeq(g, seq("v14", false), px + 133, py + 15, TEXT_DIM, 1.15f);
+        drawSeq(g, seq("v15", false), px + 133, py + 15, TEXT_DIM, 1.15f);
         fill(g, px + 177, py + 9, px + 178, py + 34, EDGE);
         if (view != View.HOME) {
             s(g, "<  Back to modules", px + 201, py + 16,
@@ -914,6 +921,7 @@ public class HellenicMenuScreen extends Screen {
     private static String summary(WebModules.Def d) {
         return switch (d.component()) {
             case "ShulkerTooltip" -> "Hover over a shulker to see its contents.";
+            case "PearlCatchOptimizer" -> "Manual pearl and wind charge clicks in input order.";
             case "AdvancedTooltips" -> "Display extra item information.";
             case "ExplorationMiniMap" -> "Press Tab to show the mini map.";
             case "DeathCoordinates" -> "Show coordinates on the death screen.";
@@ -1137,6 +1145,9 @@ public class HellenicMenuScreen extends Screen {
         rows.clear();
         Meta m = meta().get(current.component());
         String description = m == null ? "" : m.desc();
+        if (current.component().equals("PearlCatchOptimizer")) {
+            description = "Click the pearl, switch slots and click the wind charge yourself. Timing shows local clicks, not server hits.";
+        }
         boolean shulker = current.component().equals("ShulkerTooltip");
         if (shulker) description = summary(current);
         descLines = description.isEmpty() ? List.of() : font.split(Component.literal(description).withStyle(STYLE), detailW - 40);
@@ -1218,6 +1229,8 @@ public class HellenicMenuScreen extends Screen {
     private void collectLeaves(JsonObject o, String prefix, int depth, Map<String, Leaf> out, List<String> notes) {
         for (Map.Entry<String, JsonElement> e : o.entrySet()) {
             String key = e.getKey();
+            if (current != null && current.component().equals("Performance") &&
+                    (key.equals("boost") || key.equals("profile"))) continue;
             if (key.equals("port") || key.equals("advancedScripting") || key.equals("code")) continue;
             JsonElement v = e.getValue();
             String path = prefix + key;
@@ -1322,6 +1335,7 @@ public class HellenicMenuScreen extends Screen {
         draggingPreview = false;
         int nav = navAt(mx, my);
         if (nav >= 0 && button == 0) {
+            if (view == View.BOOST && nav != 12) FpsBoost.leave();
             finishEdit(true);
             search.focused = false;
             if (nav <= WebModules.GROUPS.length) {
@@ -1335,8 +1349,9 @@ public class HellenicMenuScreen extends Screen {
                     case 8 -> minecraft.setScreen(new GameSettings(this, null, null));
                     case 9 -> openShots();
                     case 10 -> openCapes();
-                    case 11 -> openCredits();
-                    case 12 -> onClose();
+                    case 11 -> openInfoPage(View.CREDITS);
+                    case 12 -> openInfoPage(View.BOOST);
+                    case 13 -> onClose();
                 }
             }
             return true;
@@ -1386,20 +1401,77 @@ public class HellenicMenuScreen extends Screen {
             case SHOTS -> clickShots(button, cx, cy);
             case ACTIVE -> clickActive(button, cx, cy);
             case CAPES -> clickCapes(button, cx, cy);
+            case BOOST -> clickBoost(button, cx, cy);
             default -> false;
         };
     }
 
-    private void openCredits() {
+    private static final FpsBoost.Profile[] PROFILES = FpsBoost.Profile.values();
+
+    private boolean clickBoost(int button, double x, double y) {
+        if (button != 0) return false;
+        if (in(x, y, vw - 172, 14, 172, 34)) {
+            FpsBoost.toggle();
+        } else {
+            int step = (vw + 8) / 4;
+            for (int i = 0; i < PROFILES.length; i++) {
+                if (in(x, y, i * step, 174, step - 8, 28)) FpsBoost.select(PROFILES[i]);
+            }
+        }
+        return true;
+    }
+
+    private void renderBoost(GuiGraphics g, int mx, int my) {
+        int x = vx, y = vy - (int) scroll;
+        var cfg = ConfigStore.instance.getConfig().performanceConfig;
+        var p = cfg.profile;
+        drawSeq(g, seq("FPS Boost", true), x, y + 12, TEXT, 1.9f);
+        s(g, "One switch for all performance settings", x, y + 39, TEXT_DIM);
+        int bx = x + vw - 172;
+        boolean hover = in(mx, my, bx, y + 14, 172, 34);
+        rpanel(g, bx, y + 14, 172, 34, 5f, hover ? 0xFFA8F7ED : ACCENT);
+        String action = FpsBoost.measuring() ? "Cancel and disable" : cfg.boost ? "Disable FPS Boost" : "Enable FPS Boost";
+        sb(g, action, bx + (172 - twb(action)) / 2, y + 25, 0xFF10181F);
+        int card = (vw + 8) / 3;
+        for (int i = 0; i < 3; i++) {
+            int left = x + i * card;
+            gradPanel(g, left, y + 65, card - 8, 61, i == 2 ? ACCENT : EDGE, 0xFF202730, 0xFF15171C);
+            sb(g, i == 0 ? "BEFORE" : i == 1 ? "AFTER" : "CHANGE", left + 13, y + 76, TEXT_DIM);
+            String value = i == 0 ? FpsBoost.before : i == 1 ? FpsBoost.after : FpsBoost.change;
+            drawSeq(g, seq(value, true), left + 13, y + 94,
+                    i != 2 ? TEXT : value.startsWith("-") && !value.equals("--") ? 0xFFFF987D : ACCENT, 1.5f);
+        }
+        s(g, FpsBoost.status, x, y + 135, TEXT_SOFT);
+        sb(g, "PRESET", x, y + 157, TEXT_DIM);
+        int step = (vw + 8) / 4;
+        for (int i = 0; i < PROFILES.length; i++) {
+            int left = x + i * step;
+            boolean selected = p == PROFILES[i];
+            boolean hot = !FpsBoost.measuring() && in(mx, my, left, y + 174, step - 8, 28);
+            rpanel(g, left, y + 174, step - 8, 28, 4f, selected ? 0xFF134044 : hot ? EDGE_HOVER : 0xFF20232B);
+            String label = PROFILES[i].label;
+            sb(g, label, left + (step - 8 - twb(label)) / 2, y + 182, selected ? ACCENT : TEXT);
+        }
+        sb(g, cfg.boost ? "ACTIVE SETTINGS" : "PRESET PREVIEW", x, y + 221, cfg.boost ? ACCENT : TEXT_DIM);
+        rule(x, y + 240, vw);
+        s(g, "Decorative particles   -" + p.reduction + "%", x, y + 252, TEXT);
+        s(g, "Mobs   " + p.mobs + " blocks     /     Players   unchanged", x, y + 274, TEXT);
+        s(g, "Drops   " + p.items + " blocks     /     Armor stands   " + p.stands, x, y + 296, TEXT);
+        s(g, "Item clustering     /     Smart ESP", x + vw / 2, y + 252, TEXT);
+        s(g, "HUD and nametag cache     /     Buffer reuse", x + vw / 2, y + 274, TEXT);
+        s(g, "Background limit   up to 30 FPS", x + vw / 2, y + 296, TEXT);
+    }
+
+    private void openInfoPage(View page) {
         finishEdit(false);
-        view = View.CREDITS;
+        view = page;
         current = null;
         api = null;
         json = null;
         rows.clear();
         descLines = List.of();
         search.focused = false;
-        contentH = 300;
+        contentH = page == View.BOOST ? 336 : 300;
         scroll = scrollTarget = 0;
     }
 
@@ -1900,6 +1972,7 @@ public class HellenicMenuScreen extends Screen {
 
     @Override
     public void removed() {
+        if (view == View.BOOST) FpsBoost.leave();
         releaseShots();
         super.removed();
     }
@@ -1992,6 +2065,7 @@ public class HellenicMenuScreen extends Screen {
     }
 
     private void goHome() {
+        if (view == View.BOOST) FpsBoost.leave();
         finishEdit(false);
         view = View.HOME;
         refreshStatuses();
